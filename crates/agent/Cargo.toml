@@ -1,0 +1,25 @@
+[package]
+name = "rsim-agent"
+description = "Runs on the Mac and drives the iOS Simulator for RemoteSimulator clients"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rsim-protocol.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+# CoreSimulator hands out proxies, whose methods the debug assertions cannot look up.
+objc2 = { version = "0.6", features = ["disable-encoding-assertions", "exception"] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSBundle",
+    "NSEnumerator",
+    "NSString",
+    "NSUUID",
+] }

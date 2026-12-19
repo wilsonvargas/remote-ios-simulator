@@ -1,0 +1,254 @@
+//! The legacy transport, for Xcode 26 and earlier.
+//!
+//! The message layout and the SimulatorKit signatures were reverse-engineered by Meta's idb
+//! (MIT, see THIRD-PARTY-NOTICES.md).
+
+use std::{
+    ffi::{CStr, c_char, c_void},
+    mem, ptr,
+    sync::mpsc,
+    time::Duration,
+};
+
+use anyhow::{Context, Result, bail, ensure};
+use block2::{Block, ManualBlockEncoding, RcBlock};
+use objc2::{
+    ffi, msg_send,
+    rc::{Allocated, Retained},
+    runtime::{AnyClass, AnyObject, Bool, Sel},
+    sel,
+};
+use rsim_protocol::TouchPhase;
+
+use super::{TouchEvent, Transport};
+use crate::simulator::{self, describe, error_text, guard};
+
+const ACK_TIMEOUT: Duration = Duration::from_secs(5);
+/// The guest's digitizer service.
+const DIGITIZER_TARGET: u32 = 0x32;
+
+// Offsets into an IndigoMessage, whose structs are packed to 4 bytes.
+const INNER_SIZE: usize = 0x18;
+const EVENT_TYPE: usize = 0x1c;
+const PAYLOAD: usize = 0x20;
+const TIMESTAMP: usize = 0x24;
+const TOUCH: usize = 0x30;
+const TOUCH_X: usize = 0x3c;
+const TOUCH_Y: usize = 0x44;
+const TOUCH_SIZE: usize = 0x70;
+const PAYLOAD_SIZE: usize = 0x90;
+const MESSAGE_SIZE: usize = PAYLOAD + 2 * PAYLOAD_SIZE;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CGPoint {
+    x: f64,
+    y: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CGSize {
+    width: f64,
+    height: f64,
+}
+
+type MouseMessageFn =
+    unsafe extern "C" fn(*mut CGPoint, *mut CGPoint, u32, usize, CGSize, u32) -> *mut u8;
+type Completion = Block<dyn Fn(*mut AnyObject)>;
+type SendFn = unsafe extern "C-unwind" fn(
+    *const AnyObject,
+    Sel,
+    *mut c_void,
+    Bool,
+    *const AnyObject,
+    *const Completion,
+);
+
+unsafe extern "C" {
+    fn calloc(count: usize, size: usize) -> *mut c_void;
+    fn free(pointer: *mut c_void);
+    fn mach_absolute_time() -> u64;
+    fn dispatch_queue_create(label: *const c_char, attributes: *const c_void) -> *mut AnyObject;
+}
+
+struct ErrorCallback;
+
+// SAFETY: the encoding of `void (^)(NSError *)`.
+unsafe impl ManualBlockEncoding for ErrorCallback {
+    type Arguments = (*mut AnyObject,);
+    type Return = ();
+    const ENCODING_CSTR: &'static CStr = cr#"v16@?0@"NSError"8"#;
+}
+
+pub struct Indigo {
+    client: Retained<AnyObject>,
+    queue: Retained<AnyObject>,
+    mouse_message: MouseMessageFn,
+    ack_sender: mpsc::Sender<Option<String>>,
+    acks: mpsc::Receiver<Option<String>>,
+    pending: u32,
+}
+
+impl Indigo {
+    pub fn connect(device: &AnyObject) -> Result<Self> {
+        let kit = simulator::load_simulator_kit()?;
+        let symbol = kit.symbol(c"IndigoHIDMessageForMouseNSEvent")?;
+        // SAFETY: the signature is the one SimulatorKit uses for this function.
+        let mouse_message = unsafe { mem::transmute::<*mut c_void, MouseMessageFn>(symbol) };
+
+        // Swift classes are registered under their mangled name.
+        let class = AnyClass::get(c"_TtC12SimulatorKit24SimDeviceLegacyHIDClient").context(
+            "SimulatorKit has no SimDeviceLegacyHIDClient; this Xcode may be unsupported",
+        )?;
+        // SAFETY: alloc/init with the selector and types idb uses; the error slot starts out null.
+        let client = unsafe {
+            let mut error: *mut AnyObject = ptr::null_mut();
+            let allocated: Allocated<AnyObject> = msg_send![class, alloc];
+            let client: Option<Retained<AnyObject>> =
+                msg_send![allocated, initWithDevice: device, error: &mut error];
+            client.ok_or_else(|| describe(error, "could not open the simulator's HID client"))?
+        };
+        // SAFETY: the label is a valid C string and null attributes mean a serial queue. Dispatch
+        // queues are Objective-C objects, returned with a +1 reference.
+        let queue = unsafe {
+            Retained::from_raw(dispatch_queue_create(c"rsim.indigo".as_ptr(), ptr::null()))
+        }
+        .context("could not create a dispatch queue")?;
+        let (ack_sender, acks) = mpsc::channel();
+        Ok(Self {
+            client,
+            queue,
+            mouse_message,
+            ack_sender,
+            acks,
+            pending: 0,
+        })
+    }
+
+    /// Collects the acknowledgements that have arrived, without waiting for more.
+    fn check_acks(&mut self) -> Result<()> {
+        while let Ok(ack) = self.acks.try_recv() {
+            self.pending -= 1;
+            if let Some(text) = ack {
+                bail!("the simulator rejected a touch: {text}");
+            }
+        }
+        Ok(())
+    }
+
+    /// Builds a single-touch message in a `malloc` buffer that the caller owns.
+    ///
+    /// SimulatorKit only builds multi-touch messages, so its contact is copied into a
+    /// single-touch envelope.
+    fn message(&self, event: TouchEvent) -> Result<*mut u8> {
+        let mut point = CGPoint {
+            x: event.at.x(),
+            y: event.at.y(),
+        };
+        // The point is already a ratio, so the builder divides it by a unit size.
+        let unit = CGSize {
+            width: 1.0,
+            height: 1.0,
+        };
+        // A movement is another "down" for the same contact.
+        let direction = if event.phase == TouchPhase::Ended {
+            2
+        } else {
+            1
+        };
+        // SAFETY: the builder returns a malloc'd message of at least 0xC0 bytes, which covers the
+        // contact read here. All other accesses stay inside the MESSAGE_SIZE bytes of `message`.
+        unsafe {
+            let source = (self.mouse_message)(
+                &mut point,
+                ptr::null_mut(),
+                DIGITIZER_TARGET,
+                direction,
+                unit,
+                0,
+            );
+            ensure!(
+                !source.is_null(),
+                "SimulatorKit did not build a touch message"
+            );
+            let message = calloc(1, MESSAGE_SIZE).cast::<u8>();
+            if message.is_null() {
+                free(source.cast());
+                bail!("out of memory");
+            }
+            write(message, INNER_SIZE, PAYLOAD_SIZE as u32);
+            write(message, EVENT_TYPE, 2u8); // single touch
+            write(message, PAYLOAD, 0xBu32); // digitizer event
+            write(message, TIMESTAMP, mach_absolute_time());
+            ptr::copy_nonoverlapping(source.add(TOUCH), message.add(TOUCH), TOUCH_SIZE);
+            free(source.cast());
+            write(message, TOUCH_X, event.at.x());
+            write(message, TOUCH_Y, event.at.y());
+
+            // The contact is repeated in a second payload, marked by its first two fields.
+            ptr::copy_nonoverlapping(
+                message.add(PAYLOAD),
+                message.add(PAYLOAD + PAYLOAD_SIZE),
+                PAYLOAD_SIZE,
+            );
+            write(message, TOUCH + PAYLOAD_SIZE, 1u32);
+            write(message, TOUCH + PAYLOAD_SIZE + 4, 2u32);
+            Ok(message)
+        }
+    }
+}
+
+/// # Safety
+/// `offset..offset + size_of::<T>()` must be inside the buffer at `base`.
+unsafe fn write<T>(base: *mut u8, offset: usize, value: T) {
+    // SAFETY: guaranteed by the caller; the write does not need alignment.
+    unsafe { base.add(offset).cast::<T>().write_unaligned(value) }
+}
+
+impl Transport for Indigo {
+    fn send(&mut self, event: TouchEvent) -> Result<()> {
+        self.check_acks()?;
+        let message = self.message(event)?;
+        let acks = self.ack_sender.clone();
+        let completion =
+            RcBlock::with_encoding::<_, _, _, ErrorCallback>(move |error: *mut AnyObject| {
+                // SAFETY: the client passes null or an NSError that lives for this call.
+                let _ = acks.send(unsafe { error_text(error) });
+            });
+        // SAFETY: the selector takes exactly these arguments. It is called directly because
+        // msg_send! rejects a void pointer where the method declares its private struct.
+        // The client owns the message from here on (freeWhenDone) and copies the block.
+        unsafe {
+            let send: SendFn = mem::transmute(ffi::objc_msgSend as unsafe extern "C-unwind" fn());
+            guard("sending a touch", || {
+                send(
+                    Retained::as_ptr(&self.client),
+                    sel!(sendWithMessage:freeWhenDone:completionQueue:completion:),
+                    message.cast(),
+                    Bool::YES,
+                    Retained::as_ptr(&self.queue),
+                    RcBlock::as_ptr(&completion),
+                )
+            })?;
+        }
+        self.pending += 1;
+        Ok(())
+    }
+
+    fn flush(&mut self) -> Result<()> {
+        let mut failure = None;
+        while self.pending > 0 {
+            let ack = self
+                .acks
+                .recv_timeout(ACK_TIMEOUT)
+                .context("the simulator did not acknowledge a touch")?;
+            self.pending -= 1;
+            failure = failure.or(ack);
+        }
+        match failure {
+            Some(text) => bail!("the simulator rejected a touch: {text}"),
+            None => Ok(()),
+        }
+    }
+}
