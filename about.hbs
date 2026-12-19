@@ -1,0 +1,15 @@
+# Licenses of the dependencies
+
+RemoteSimulator includes the following software.
+{{#each licenses}}
+
+## {{{name}}}
+
+{{#each used_by}}
+- {{{crate.name}}} {{{crate.version}}} {{{crate.repository}}}
+{{/each}}
+
+```
+{{{text}}}
+```
+{{/each}}

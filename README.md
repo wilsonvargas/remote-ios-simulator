@@ -94,3 +94,11 @@ prueba:
 cargo build --example fake_ssh
 cargo run -p rsim -- fake --ssh target/debug/examples/fake_ssh
 ```
+
+Para publicar una versión, cambia `version` en `Cargo.toml` y sube una etiqueta con el mismo número,
+por ejemplo `v0.1.0`. GitHub Actions compila los binarios y los deja en un borrador de release.
+
+## Licencia
+
+[MIT](LICENSE). Los archivos de cada versión incluyen las licencias de las dependencias. Este
+proyecto no está afiliado a Apple.

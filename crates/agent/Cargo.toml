@@ -3,6 +3,7 @@ name = "rsim-agent"
 description = "Runs on the Mac and drives the iOS Simulator for RemoteSimulator clients"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 rsim-protocol.workspace = true

@@ -3,6 +3,7 @@ name = "rsim-protocol"
 description = "Types shared by the RemoteSimulator agent and its clients"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 serde.workspace = true

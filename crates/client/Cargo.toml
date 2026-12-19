@@ -3,6 +3,7 @@ name = "rsim"
 description = "Shows and controls an iOS Simulator that runs on a Mac"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 rsim-protocol.workspace = true
