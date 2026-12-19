@@ -26,6 +26,9 @@ use crate::simulator::{self, describe, error_text, guard};
 const ACK_TIMEOUT: Duration = Duration::from_secs(5);
 /// The guest's digitizer service.
 const DIGITIZER_TARGET: u32 = 0x32;
+/// The guest's service for hardware buttons, and the home button in it.
+const BUTTONS_TARGET: i32 = 0x33;
+const HOME_BUTTON: i32 = 0;
 
 // Offsets into an IndigoMessage, whose structs are packed to 4 bytes.
 const INNER_SIZE: usize = 0x18;
@@ -55,6 +58,7 @@ struct CGSize {
 
 type MouseMessageFn =
     unsafe extern "C" fn(*mut CGPoint, *mut CGPoint, u32, usize, CGSize, u32) -> *mut u8;
+type ButtonMessageFn = unsafe extern "C" fn(i32, i32, i32) -> *mut u8;
 type Completion = Block<dyn Fn(*mut AnyObject)>;
 type SendFn = unsafe extern "C-unwind" fn(
     *const AnyObject,
@@ -85,6 +89,7 @@ pub struct Indigo {
     client: Retained<AnyObject>,
     queue: Retained<AnyObject>,
     mouse_message: MouseMessageFn,
+    button_message: ButtonMessageFn,
     ack_sender: mpsc::Sender<Option<String>>,
     acks: mpsc::Receiver<Option<String>>,
     pending: u32,
@@ -93,9 +98,15 @@ pub struct Indigo {
 impl Indigo {
     pub fn connect(device: &AnyObject) -> Result<Self> {
         let kit = simulator::load_simulator_kit()?;
-        let symbol = kit.symbol(c"IndigoHIDMessageForMouseNSEvent")?;
-        // SAFETY: the signature is the one SimulatorKit uses for this function.
-        let mouse_message = unsafe { mem::transmute::<*mut c_void, MouseMessageFn>(symbol) };
+        let mouse_symbol = kit.symbol(c"IndigoHIDMessageForMouseNSEvent")?;
+        let button_symbol = kit.symbol(c"IndigoHIDMessageForButton")?;
+        // SAFETY: the signatures are the ones SimulatorKit uses for these functions.
+        let (mouse_message, button_message) = unsafe {
+            (
+                mem::transmute::<*mut c_void, MouseMessageFn>(mouse_symbol),
+                mem::transmute::<*mut c_void, ButtonMessageFn>(button_symbol),
+            )
+        };
 
         // Swift classes are registered under their mangled name.
         let class = AnyClass::get(c"_TtC12SimulatorKit24SimDeviceLegacyHIDClient").context(
@@ -120,6 +131,7 @@ impl Indigo {
             client,
             queue,
             mouse_message,
+            button_message,
             ack_sender,
             acks,
             pending: 0,
@@ -134,6 +146,37 @@ impl Indigo {
                 bail!("the simulator rejected a touch: {text}");
             }
         }
+        Ok(())
+    }
+
+    /// Sends a message and takes ownership of it.
+    ///
+    /// # Safety
+    /// `message` must be a complete IndigoMessage in a `malloc` buffer.
+    unsafe fn deliver(&mut self, message: *mut u8) -> Result<()> {
+        let acks = self.ack_sender.clone();
+        let completion =
+            RcBlock::with_encoding::<_, _, _, ErrorCallback>(move |error: *mut AnyObject| {
+                // SAFETY: the client passes null or an NSError that lives for this call.
+                let _ = acks.send(unsafe { error_text(error) });
+            });
+        // SAFETY: the selector takes exactly these arguments. It is called directly because
+        // msg_send! rejects a void pointer where the method declares its private struct.
+        // The client owns the message from here on (freeWhenDone) and copies the block.
+        unsafe {
+            let send: SendFn = mem::transmute(ffi::objc_msgSend as unsafe extern "C-unwind" fn());
+            guard("sending a touch", || {
+                send(
+                    Retained::as_ptr(&self.client),
+                    sel!(sendWithMessage:freeWhenDone:completionQueue:completion:),
+                    message.cast(),
+                    Bool::YES,
+                    Retained::as_ptr(&self.queue),
+                    RcBlock::as_ptr(&completion),
+                )
+            })?;
+        }
+        self.pending += 1;
         Ok(())
     }
 
@@ -210,29 +253,23 @@ impl Transport for Indigo {
     fn send(&mut self, event: TouchEvent) -> Result<()> {
         self.check_acks()?;
         let message = self.message(event)?;
-        let acks = self.ack_sender.clone();
-        let completion =
-            RcBlock::with_encoding::<_, _, _, ErrorCallback>(move |error: *mut AnyObject| {
-                // SAFETY: the client passes null or an NSError that lives for this call.
-                let _ = acks.send(unsafe { error_text(error) });
-            });
-        // SAFETY: the selector takes exactly these arguments. It is called directly because
-        // msg_send! rejects a void pointer where the method declares its private struct.
-        // The client owns the message from here on (freeWhenDone) and copies the block.
-        unsafe {
-            let send: SendFn = mem::transmute(ffi::objc_msgSend as unsafe extern "C-unwind" fn());
-            guard("sending a touch", || {
-                send(
-                    Retained::as_ptr(&self.client),
-                    sel!(sendWithMessage:freeWhenDone:completionQueue:completion:),
-                    message.cast(),
-                    Bool::YES,
-                    Retained::as_ptr(&self.queue),
-                    RcBlock::as_ptr(&completion),
-                )
-            })?;
+        // SAFETY: `message` builds a complete one.
+        unsafe { self.deliver(message) }
+    }
+
+    fn press_home(&mut self) -> Result<()> {
+        self.check_acks()?;
+        for direction in [1, 2] {
+            // SAFETY: SimulatorKit returns a complete message in a malloc buffer.
+            unsafe {
+                let message = (self.button_message)(HOME_BUTTON, direction, BUTTONS_TARGET);
+                ensure!(
+                    !message.is_null(),
+                    "SimulatorKit did not build a button message"
+                );
+                self.deliver(message)?;
+            }
         }
-        self.pending += 1;
         Ok(())
     }
 

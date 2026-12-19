@@ -38,6 +38,8 @@ pub struct TouchEvent {
 pub trait Transport {
     /// Hands one event over without waiting for the simulator to react to it.
     fn send(&mut self, event: TouchEvent) -> Result<()>;
+    /// Presses and releases the home button, which also works on devices that do not have one.
+    fn press_home(&mut self) -> Result<()>;
     /// Waits until everything sent has been delivered, reporting any failure.
     fn flush(&mut self) -> Result<()>;
 }
@@ -184,6 +186,10 @@ mod tests {
         fn send(&mut self, event: TouchEvent) -> Result<()> {
             self.sent.push(event.phase);
             anyhow::ensure!(self.fail_at != Some(self.sent.len() - 1), "failed");
+            Ok(())
+        }
+
+        fn press_home(&mut self) -> Result<()> {
             Ok(())
         }
 

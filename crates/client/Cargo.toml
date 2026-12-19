@@ -9,7 +9,23 @@ license.workspace = true
 rsim-protocol.workspace = true
 anyhow.workspace = true
 clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 dirs = "7"
 eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+if-addrs = "0.16"
 openh264 = "0.9"
+# `ring` builds without NASM or CMake, unlike the default backend.
+russh = { version = "0.66", default-features = false, features = [
+    "cipher-aes-ctr",
+    "cipher-aes-gcm",
+    "flate2",
+    "kex-ecdh",
+    "kex-mlkem",
+    "key-ecdsa",
+    "key-encryption",
+    "key-rsa",
+    "ring",
+] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }

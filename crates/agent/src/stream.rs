@@ -122,6 +122,11 @@ fn serve_input(udid: &str, output: &Output) {
                     output.warn(&error);
                 }
             }
+            Ok(Some(ClientMessage::Home)) => {
+                if let Err(error) = touches.press_home() {
+                    output.warn(&error);
+                }
+            }
             Ok(Some(ClientMessage::Screenshot)) => {
                 let (udid, output) = (udid.to_owned(), output.clone());
                 thread::spawn(move || match screenshot(&udid) {
@@ -167,6 +172,14 @@ impl Touches<'_> {
             // The next touch starts over with a new connection.
             self.transport = None;
             self.finger = None;
+        }
+        result
+    }
+
+    fn press_home(&mut self) -> Result<()> {
+        let result = self.connect().and_then(|transport| transport.press_home());
+        if result.is_err() {
+            self.transport = None;
         }
         result
     }

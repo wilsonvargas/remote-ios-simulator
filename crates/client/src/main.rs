@@ -1,70 +1,108 @@
-//! `rsim`: a window that shows and controls an iOS Simulator running on a Mac.
+//! `rsim`: shows and controls the iOS Simulators of a Mac.
+
+// Without this, Windows opens a terminal next to the window.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
-mod connection;
+mod discovery;
 mod finger;
+mod remote;
+mod settings;
+mod ssh;
+mod stream;
+mod theme;
+mod toast;
+mod views;
 
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{Context, Result, anyhow};
 use clap::Parser;
 use eframe::egui;
 
-use connection::{Connection, Options};
+use remote::{Options, Remote};
+use settings::Settings;
 
-/// Show and control an iOS Simulator that runs on a Mac.
+/// Show and control the iOS Simulators of a Mac.
 #[derive(Parser)]
 #[command(version)]
 struct Cli {
-    /// The Mac, as `user@host` or a name from your SSH configuration
-    host: String,
-    /// Defaults to the only booted simulator
-    #[arg(long)]
-    udid: Option<String>,
+    /// The Mac to connect to, as `host`, `user@host` or `user@host:port`
+    host: Option<String>,
     /// Where the agent is on the Mac, relative to the home folder
     #[arg(long, default_value = "RemoteSimulator/target/release/rsim-agent")]
     agent: String,
     /// Shrink the video to this many pixels. Screenshots always have the native resolution
     #[arg(long, default_value_t = 1600)]
     max_height: u32,
-    /// The SSH program to use
-    #[arg(long, default_value = "ssh")]
-    ssh: PathBuf,
     /// Where to save screenshots [default: RemoteSimulator in your pictures folder]
     #[arg(long)]
     screenshots: Option<PathBuf>,
+    /// Keep the settings and the trusted Macs in this folder, to try the app without changing yours
+    #[arg(long, hide = true)]
+    data: Option<PathBuf>,
 }
 
 fn main() -> Result<()> {
+    use_terminal();
     let cli = Cli::parse();
-    // ssh would read it as an option, and some of those run commands.
-    ensure!(!cli.host.starts_with('-'), "the host cannot start with `-`");
+    let home = dirs::home_dir().context("this user has no home folder")?;
+    let pictures = || dirs::picture_dir().unwrap_or_else(|| home.clone());
     let options = Options {
-        host: cli.host,
-        udid: cli.udid,
         agent: cli.agent,
         max_height: cli.max_height,
-        ssh: cli.ssh,
-        screenshots: cli.screenshots.unwrap_or_else(|| {
-            dirs::picture_dir()
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join("RemoteSimulator")
-        }),
+        screenshots: cli
+            .screenshots
+            .unwrap_or_else(|| pictures().join("RemoteSimulator")),
+        // The same file as `ssh`, so that a Mac is trusted only once.
+        known_hosts: match &cli.data {
+            Some(data) => data.join("known_hosts"),
+            None => home.join(".ssh").join("known_hosts"),
+        },
     };
+    let settings = cli
+        .data
+        .or_else(|| dirs::config_dir().map(|folder| folder.join("rsim")));
+    let settings = Settings::load(settings.map(|folder| folder.join("settings.json")));
+    let runtime = tokio::runtime::Runtime::new()?;
+    let handle = runtime.handle().clone();
 
-    // Started before the window, so that ssh can ask for a password in the terminal.
-    let connection = Connection::open(options)?;
-    let window = egui::ViewportBuilder::default().with_inner_size([420.0, 900.0]);
-    eframe::run_native(
+    let result = eframe::run_native(
         "RemoteSimulator",
         eframe::NativeOptions {
-            viewport: window,
+            viewport: egui::ViewportBuilder::default()
+                .with_inner_size(app::WINDOW)
+                .with_min_inner_size([320.0, 360.0]),
+            // All the windows share a thread, and waiting for the monitor in one of them would
+            // leave the others without time to draw. The video already limits how often they do.
+            glow_options: eframe::egui_glow::GlowConfiguration {
+                vsync: false,
+                ..Default::default()
+            },
             ..Default::default()
         },
-        Box::new(|context| {
-            connection.repaint_with(context.egui_ctx.clone());
-            Ok(Box::new(app::App::new(connection)))
+        Box::new(move |creation| {
+            let context = &creation.egui_ctx;
+            let remote = Remote::new(handle, options, context.clone());
+            let app = app::App::new(context, remote, settings, cli.host);
+            Ok(Box::new(app))
         }),
-    )
-    .map_err(|error| anyhow!("could not open the window: {error}"))
+    );
+    // Leaves time to say goodbye to the Mac.
+    runtime.shutdown_timeout(Duration::from_millis(500));
+    result.map_err(|error| anyhow!("could not open the window: {error}"))
+}
+
+/// Lets `--help` and errors appear in the terminal that started the app, if there is one.
+fn use_terminal() {
+    #[cfg(all(windows, not(debug_assertions)))]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn AttachConsole(process: u32) -> i32;
+        }
+        const PARENT: u32 = u32::MAX;
+        // SAFETY: it has no requirements, and fails harmlessly without a terminal.
+        unsafe { AttachConsole(PARENT) };
+    }
 }

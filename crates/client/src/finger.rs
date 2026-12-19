@@ -12,11 +12,16 @@ pub struct Finger {
 
 impl Finger {
     /// Returns the touches for the input of one window frame. `screen` is where the simulator's
-    /// screen is drawn.
-    pub fn touches(&mut self, events: &[Event], screen: Rect) -> Vec<ClientMessage> {
+    /// screen is drawn. A touch only begins there when nothing covers it.
+    pub fn touches(
+        &mut self,
+        events: &[Event],
+        screen: Rect,
+        covered: impl Fn(Pos2) -> bool,
+    ) -> Vec<ClientMessage> {
         let mut touches: Vec<(TouchPhase, Point)> = Vec::new();
         for event in events {
-            let Some(touch) = self.touch(event, screen) else {
+            let Some(touch) = self.touch(event, screen, &covered) else {
                 continue;
             };
             match touches.last_mut() {
@@ -33,14 +38,19 @@ impl Finger {
             .collect()
     }
 
-    fn touch(&mut self, event: &Event, screen: Rect) -> Option<(TouchPhase, Point)> {
+    fn touch(
+        &mut self,
+        event: &Event,
+        screen: Rect,
+        covered: impl Fn(Pos2) -> bool,
+    ) -> Option<(TouchPhase, Point)> {
         match *event {
             Event::PointerButton {
                 pos,
                 button: PointerButton::Primary,
                 pressed: true,
                 ..
-            } if screen.contains(pos) && self.at.is_none() => {
+            } if screen.contains(pos) && self.at.is_none() && !covered(pos) => {
                 let at = locate(pos, screen)?;
                 self.at = Some(at);
                 Some((TouchPhase::Began, at))
@@ -100,6 +110,10 @@ mod tests {
         ClientMessage::Touch { phase, at }
     }
 
+    fn nothing(_: Pos2) -> bool {
+        false
+    }
+
     /// A screen of 100 by 200 at (10, 20).
     fn screen() -> Rect {
         Rect::from_min_max(pos2(10., 20.), pos2(110., 220.))
@@ -109,7 +123,7 @@ mod tests {
     fn a_click_within_one_frame_is_a_tap() {
         let events = [button(60., 120., true), button(60., 120., false)];
         assert_eq!(
-            Finger::default().touches(&events, screen()),
+            Finger::default().touches(&events, screen(), nothing),
             [
                 touch(TouchPhase::Began, 0.5, 0.5),
                 touch(TouchPhase::Ended, 0.5, 0.5)
@@ -122,14 +136,18 @@ mod tests {
         let mut finger = Finger::default();
         let events = [button(60., 120., true), moved(70., 120.), moved(85., 170.)];
         assert_eq!(
-            finger.touches(&events, screen()),
+            finger.touches(&events, screen(), nothing),
             [
                 touch(TouchPhase::Began, 0.5, 0.5),
                 touch(TouchPhase::Moved, 0.75, 0.75)
             ]
         );
         assert_eq!(
-            finger.touches(&[moved(500., -50.), button(500., -50., false)], screen()),
+            finger.touches(
+                &[moved(500., -50.), button(500., -50., false)],
+                screen(),
+                nothing
+            ),
             [
                 touch(TouchPhase::Moved, 1., 0.),
                 touch(TouchPhase::Ended, 1., 0.)
@@ -145,16 +163,22 @@ mod tests {
             moved(60., 120.),
             button(60., 120., false),
         ];
-        assert_eq!(Finger::default().touches(&events, screen()), []);
+        assert_eq!(Finger::default().touches(&events, screen(), nothing), []);
+    }
+
+    #[test]
+    fn a_click_on_something_above_the_screen_is_not_a_touch() {
+        let events = [button(60., 120., true), button(60., 120., false)];
+        assert_eq!(Finger::default().touches(&events, screen(), |_| true), []);
     }
 
     #[test]
     fn losing_focus_lifts_the_finger() {
         let mut finger = Finger::default();
-        finger.touches(&[button(60., 120., true)], screen());
+        finger.touches(&[button(60., 120., true)], screen(), nothing);
         let events = [Event::WindowFocused(false), button(60., 120., false)];
         assert_eq!(
-            finger.touches(&events, screen()),
+            finger.touches(&events, screen(), nothing),
             [touch(TouchPhase::Ended, 0.5, 0.5)]
         );
     }

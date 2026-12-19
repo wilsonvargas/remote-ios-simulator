@@ -132,6 +132,15 @@ fn touch_message(phase: TouchPhase, at: Point) -> Dict {
     envelope(c"IndigoDigitizerEvent", false, &payload)
 }
 
+/// The home button, which HID calls Menu, going down or up.
+fn home_message(pressed: bool) -> Dict {
+    let payload = Dict::new()
+        .uint(c"usagePage", 0x0C)
+        .uint(c"usageCode", 0x40)
+        .uint(c"state", if pressed { 1 } else { 2 });
+    envelope(c"IndigoButtonEvent", false, &payload)
+}
+
 /// A release of key 0, which means "no key", marked so that the daemon replies to it.
 fn probe_message() -> Dict {
     let payload = Dict::new().uint(c"usageCode", 0).uint(c"state", 2);
@@ -253,6 +262,11 @@ impl Dtuhid {
         );
         Ok(())
     }
+
+    fn send_message(&self, message: &Dict) {
+        // SAFETY: the connection is resumed and XPC retains the message.
+        unsafe { xpc_connection_send_message(self.raw(), message.raw()) };
+    }
 }
 
 impl Transport for Dtuhid {
@@ -261,9 +275,13 @@ impl Transport for Dtuhid {
             self.seen_errors = self.errors.load(Ordering::SeqCst);
         }
         self.check_connection()?;
-        let message = touch_message(event.phase, event.at);
-        // SAFETY: the connection is resumed and XPC retains the message.
-        unsafe { xpc_connection_send_message(self.raw(), message.raw()) };
+        self.send_message(&touch_message(event.phase, event.at));
+        Ok(())
+    }
+
+    fn press_home(&mut self) -> Result<()> {
+        self.send_message(&home_message(true));
+        self.send_message(&home_message(false));
         Ok(())
     }
 

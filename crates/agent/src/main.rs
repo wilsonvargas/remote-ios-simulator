@@ -38,6 +38,8 @@ enum Command {
     },
     /// Boot a simulator and wait until it is ready
     Boot { udid: String },
+    /// Shut a simulator down
+    Shutdown { udid: String },
     /// Save a PNG of the screen at native resolution
     Screenshot {
         output: PathBuf,
@@ -52,6 +54,11 @@ enum Command {
         /// Shrink the video to this many pixels
         #[arg(long, default_value_t = 1600)]
         max_height: usize,
+    },
+    /// Press the home button
+    Home {
+        #[command(flatten)]
+        target: Target,
     },
     /// Tap a point, given as fractions of the screen (0.5 0.5 is the center)
     Tap {
@@ -95,10 +102,16 @@ fn main() -> Result<()> {
         Command::Doctor => doctor(),
         Command::List { json } => list(json),
         Command::Boot { udid } => simctl::boot(&udid),
+        Command::Shutdown { udid } => simctl::shutdown(&udid),
         Command::Screenshot { output, udid } => {
             simctl::screenshot(&simctl::find(udid.as_deref())?.udid, &output)
         }
         Command::Stream { udid, max_height } => stream(udid.as_deref(), max_height),
+        Command::Home { target } => {
+            let mut session = connect(target)?;
+            session.transport.press_home()?;
+            session.transport.flush()
+        }
         Command::Tap { x, y, target } => {
             gesture(target, &touch::tap(point(x, y)?), Duration::from_millis(60))
         }
@@ -140,14 +153,19 @@ fn list(json: bool) -> Result<()> {
     Ok(())
 }
 
-fn gesture(target: Target, events: &[touch::TouchEvent], interval: Duration) -> Result<()> {
+fn connect(target: Target) -> Result<touch::Session> {
     let device = simctl::find(target.udid.as_deref())?;
     anyhow::ensure!(device.booted, "{} is not booted", device.name);
-    let mut session = touch::connect(&device.udid, target.transport)?;
+    let session = touch::connect(&device.udid, target.transport)?;
     println!(
         "{} over {:?}, connected in {:?}",
         device.name, session.kind, session.connect_time
     );
+    Ok(session)
+}
+
+fn gesture(target: Target, events: &[touch::TouchEvent], interval: Duration) -> Result<()> {
+    let mut session = connect(target)?;
     let stats = touch::play(session.transport.as_mut(), events, interval)?;
     println!(
         "sent {} events; hand-off avg {:?}, max {:?} (does not include the simulator's reaction)",

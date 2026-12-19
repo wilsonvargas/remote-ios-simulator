@@ -30,6 +30,15 @@ pub fn boot(udid: &str) -> Result<()> {
     run("xcrun", &["simctl", "bootstatus", udid, "-b"]).map(drop)
 }
 
+/// Shuts the device down, if it is not already.
+pub fn shutdown(udid: &str) -> Result<()> {
+    match run("xcrun", &["simctl", "shutdown", udid]) {
+        // simctl fails when there is nothing to do, with a message that is not meant for programs.
+        Err(error) if find(Some(udid))?.booted => Err(error),
+        _ => Ok(()),
+    }
+}
+
 /// Saves a PNG at the device's native resolution.
 pub fn screenshot(udid: &str, path: &Path) -> Result<()> {
     let path = path
