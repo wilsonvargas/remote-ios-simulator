@@ -26,6 +26,7 @@ matter which framework or IDE you use.
 - [Troubleshooting](#troubleshooting)
 - [How it works](#how-it-works)
 - [Limitations](#limitations)
+- [Code signing policy](#code-signing-policy)
 - [Development](#development)
 - [License](#license)
 
@@ -301,6 +302,26 @@ Both use private Apple APIs, so an update of Xcode can break them. They are base
 - There is no sound.
 - What you copy in the simulator does not reach your computer.
 - RemoteSimulator does not build apps. Build them on the Mac with your usual tools.
+
+## Code signing policy
+
+> The releases are not signed yet. The project is applying to SignPath Foundation, and this policy applies
+> to the releases signed after it is accepted.
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by
+[SignPath Foundation](https://signpath.org).
+
+- **What is signed:** the programs for Windows that this project builds, which are `rsim.exe`, its installer
+  and its uninstaller.
+- **How it is built:** GitHub Actions builds every release from the source code in this repository, with
+  [this workflow](.github/workflows/release.yml).
+- **Committers, reviewers and approvers:** [Wilson Vargas](https://github.com/wilsonvargas). Changes proposed
+  by other people are reviewed before they are merged, and the signing of each release is approved by hand.
+
+**Privacy.** This program will not transfer any information to other networked systems unless specifically
+requested by the user or the person installing or operating it. It has no telemetry. It connects to the Mac
+you choose, and sends it your input, the apps you install and, while you use the window of a simulator, the
+text in your clipboard. See [Security and privacy](#security-and-privacy).
 
 ## Development
 
