@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+use serde::Serialize;
 use tokio::{
     io::AsyncReadExt,
     net::{TcpStream, UdpSocket},
@@ -23,7 +24,7 @@ const REPLY_TIMEOUT: Duration = Duration::from_millis(1000);
 const MDNS_PORT: u16 = 5353;
 const PTR: u16 = 12;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Host {
     pub address: Ipv4Addr,
     pub name: Option<String>,

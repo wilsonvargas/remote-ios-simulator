@@ -1,0 +1,111 @@
+{
+  "name": "remote-simulator",
+  "displayName": "RemoteSimulator",
+  "description": "Use the iOS Simulators of a Mac in a tab, from Windows or Linux",
+  "version": "0.5.0",
+  "publisher": "wilsonvargas",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wilsonvargas/remote-ios-simulator.git",
+    "directory": "vscode"
+  },
+  "icon": "media/icon.png",
+  "categories": ["Other"],
+  "keywords": ["ios", "simulator", "iphone", "xcode", "mac"],
+  "engines": { "vscode": "^1.90.0" },
+  "main": "./out/src/extension.js",
+  "extensionKind": ["ui"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": true },
+    "virtualWorkspaces": true
+  },
+  "contributes": {
+    "configuration": {
+      "title": "RemoteSimulator",
+      "properties": {
+        "remoteSimulator.programPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Where `rsim` is on this computer. When empty, the one that comes with the extension is used."
+        },
+        "remoteSimulator.programArguments": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "scope": "machine",
+          "markdownDescription": "More arguments for `rsim`, for example `--max-height` and `1200` to use less network."
+        }
+      }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        { "id": "remoteSimulator", "title": "RemoteSimulator", "icon": "media/view.svg" }
+      ]
+    },
+    "views": {
+      "remoteSimulator": [
+        { "id": "remoteSimulator.devices", "name": "Simulators", "icon": "media/view.svg" }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "remoteSimulator.devices",
+        "contents": "Use the iOS Simulators of a Mac that has Xcode.\n[Search the Network](command:remoteSimulator.search)\n[Connect to a Mac](command:remoteSimulator.connect)\nTurn on Remote Login on that Mac, in System Settings > General > Sharing.",
+        "when": "remoteSimulator.link == offline || !remoteSimulator.link"
+      },
+      {
+        "view": "remoteSimulator.devices",
+        "contents": "Connecting…\n[Cancel](command:remoteSimulator.disconnect)",
+        "when": "remoteSimulator.link == connecting"
+      },
+      {
+        "view": "remoteSimulator.devices",
+        "contents": "This Mac has no iOS Simulators. Add one in Xcode.",
+        "when": "remoteSimulator.link == online && remoteSimulator.listed"
+      }
+    ],
+    "commands": [
+      { "command": "remoteSimulator.connect", "category": "iOS Simulator", "title": "Connect to a Mac…", "icon": "$(plug)" },
+      { "command": "remoteSimulator.search", "category": "iOS Simulator", "title": "Search the Network for Macs…", "icon": "$(search)" },
+      { "command": "remoteSimulator.disconnect", "category": "iOS Simulator", "title": "Disconnect", "icon": "$(debug-disconnect)" },
+      { "command": "remoteSimulator.forget", "category": "iOS Simulator", "title": "Forget a Mac…" },
+      { "command": "remoteSimulator.open", "category": "iOS Simulator", "title": "Open", "icon": "$(open-preview)" },
+      { "command": "remoteSimulator.shutDown", "category": "iOS Simulator", "title": "Turn Off", "icon": "$(debug-stop)" },
+      { "command": "remoteSimulator.install", "category": "iOS Simulator", "title": "Install an App…" },
+      { "command": "remoteSimulator.installFile", "category": "iOS Simulator", "title": "Install in the iOS Simulator" }
+    ],
+    "menus": {
+      "commandPalette": [
+        { "command": "remoteSimulator.disconnect", "when": "remoteSimulator.link != offline" },
+        { "command": "remoteSimulator.open", "when": "remoteSimulator.link == online" },
+        { "command": "remoteSimulator.shutDown", "when": "remoteSimulator.link == online" },
+        { "command": "remoteSimulator.install", "when": "remoteSimulator.link == online" },
+        { "command": "remoteSimulator.installFile", "when": "false" }
+      ],
+      "view/title": [
+        { "command": "remoteSimulator.disconnect", "group": "navigation", "when": "view == remoteSimulator.devices && remoteSimulator.link == online" }
+      ],
+      "view/item/context": [
+        { "command": "remoteSimulator.shutDown", "group": "inline", "when": "view == remoteSimulator.devices && viewItem == on" },
+        { "command": "remoteSimulator.open", "group": "1", "when": "view == remoteSimulator.devices && viewItem != busy" },
+        { "command": "remoteSimulator.shutDown", "group": "2", "when": "view == remoteSimulator.devices && viewItem == on" }
+      ],
+      "explorer/context": [
+        { "command": "remoteSimulator.installFile", "group": "7_modification@9", "when": "remoteSimulator.link == online && resourceScheme == file && resourceExtname =~ /^\\.(app|ipa)$/" }
+      ]
+    }
+  },
+  "scripts": {
+    "build": "tsc -b --force",
+    "test": "npm run build && node --test \"out/test/**/*.test.js\"",
+    "package": "vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "@types/vscode": "~1.90.0",
+    "@vscode/vsce": "^3",
+    "typescript": "^5"
+  }
+}

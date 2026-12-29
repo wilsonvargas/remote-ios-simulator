@@ -12,6 +12,7 @@ use std::{
 use anyhow::{Context, Result};
 use eframe::egui::{self, ViewportId};
 use rsim_protocol::{Device, wire::ClientMessage};
+use serde::Serialize;
 use tokio::{
     runtime::Handle,
     task::{JoinHandle, spawn_blocking},
@@ -23,7 +24,7 @@ use crate::{
     discovery::{self, Host},
     installer,
     ssh::{HostKeyQuestion, Login, Refused, Ssh, quote},
-    stream::{self, Notice, Stream},
+    stream::{self, Notice, Stream, VideoSink},
 };
 
 /// How often the list is updated, as simulators can also change on the Mac.
@@ -40,6 +41,26 @@ pub struct Options {
     pub max_height: u32,
     pub screenshots: PathBuf,
     pub known_hosts: PathBuf,
+    /// Takes the video as it arrives, with the identifier of its simulator, instead of decoding it.
+    pub video: Option<VideoSink>,
+}
+
+/// Whoever shows what happens, and has to know when to look again.
+pub trait Watcher: Send + Sync {
+    /// There is something new about everything, or only about a simulator.
+    fn wake(&self, udid: Option<&str>);
+    /// There will be something to do after this time.
+    fn wake_after(&self, delay: Duration);
+}
+
+impl Watcher for egui::Context {
+    fn wake(&self, udid: Option<&str>) {
+        self.request_repaint_of(udid.map_or(ViewportId::ROOT, window_of));
+    }
+
+    fn wake_after(&self, delay: Duration) {
+        self.request_repaint_after_for(delay, ViewportId::ROOT);
+    }
 }
 
 pub enum Link {
@@ -96,8 +117,10 @@ pub fn window_of(udid: &str) -> ViewportId {
     ViewportId::from_hash_of(udid)
 }
 
-#[derive(Default)]
+#[derive(Default, Serialize)]
 pub struct Scan {
+    /// How many there have been, to tell them apart.
+    pub count: u32,
     pub running: bool,
     pub hosts: Vec<Host>,
 }
@@ -120,7 +143,7 @@ enum Event {
 #[derive(Clone)]
 struct Courier {
     events: mpsc::Sender<(u32, Event)>,
-    window: egui::Context,
+    watcher: Arc<dyn Watcher>,
     /// The connection the task belongs to. What comes from an older one is ignored.
     connection: u32,
 }
@@ -128,7 +151,7 @@ struct Courier {
 impl Courier {
     fn send(&self, event: Event) {
         let _ = self.events.send((self.connection, event));
-        self.window.request_repaint_of(ViewportId::ROOT);
+        self.watcher.wake(None);
     }
 }
 
@@ -158,14 +181,14 @@ pub struct Remote {
 }
 
 impl Remote {
-    pub fn new(runtime: Handle, options: Options, window: egui::Context) -> Self {
+    pub fn new(runtime: Handle, options: Options, watcher: Arc<dyn Watcher>) -> Self {
         let (sender, events) = mpsc::channel();
         Self {
             runtime,
             options,
             courier: Courier {
                 events: sender,
-                window,
+                watcher,
                 connection: 0,
             },
             events,
@@ -290,6 +313,7 @@ impl Remote {
             return;
         }
         self.scan = Scan {
+            count: self.scan.count + 1,
             running: true,
             hosts: Vec::new(),
         };
@@ -341,6 +365,18 @@ impl Remote {
         }
     }
 
+    /// Stops showing a simulator, and leaves it on.
+    pub fn close(&mut self, udid: &str) {
+        self.open.retain(|open| open.device.udid != udid);
+    }
+
+    /// Starts the video of an open simulator again, for someone who missed how it began.
+    pub fn restart(&mut self, udid: &str) {
+        if let Some(Phase::Streaming(_)) = self.simulator(udid).map(|open| &open.phase) {
+            self.stream(udid);
+        }
+    }
+
     fn stream(&mut self, udid: &str) {
         let Link::Online { ssh, .. } = &self.link else {
             return;
@@ -350,9 +386,10 @@ impl Remote {
             udid: udid.to_owned(),
             max_height: self.options.max_height,
             screenshots: self.options.screenshots.clone(),
+            video: self.options.video.clone(),
         };
-        let (context, window) = (self.courier.window.clone(), window_of(udid));
-        let wake = move || context.request_repaint_of(window);
+        let (watcher, shown) = (Arc::clone(&self.courier.watcher), udid.to_owned());
+        let wake = move || watcher.wake(Some(&shown));
         let stream = Stream::open(&self.runtime, Arc::clone(ssh), options, wake);
         if let Some(open) = self.simulator_mut(udid) {
             open.phase = Phase::Streaming(stream);
@@ -497,10 +534,9 @@ impl Remote {
 
     /// Draws every window again.
     pub fn wake(&self) {
-        let context = &self.courier.window;
-        context.request_repaint_of(ViewportId::ROOT);
+        self.courier.watcher.wake(None);
         for open in &self.open {
-            context.request_repaint_of(window_of(&open.device.udid));
+            self.courier.watcher.wake(Some(&open.device.udid));
         }
     }
 
@@ -532,10 +568,7 @@ impl Remote {
         }
         let age = self.refreshed.map(|time| time.elapsed());
         match age.and_then(|age| REFRESH.checked_sub(age)) {
-            Some(left) => {
-                let context = &self.courier.window;
-                context.request_repaint_after_for(left, ViewportId::ROOT);
-            }
+            Some(left) => self.courier.watcher.wake_after(left),
             None => self.refresh(),
         }
     }
@@ -711,7 +744,7 @@ fn version(runtime: &str) -> Vec<u32> {
 
 #[cfg(test)]
 #[path = "../examples/fake_mac/server.rs"]
-mod fake_mac;
+pub mod fake_mac;
 
 #[cfg(test)]
 mod tests {
@@ -739,8 +772,9 @@ mod tests {
                 max_height: 1600,
                 screenshots: folder.join("shots"),
                 known_hosts: folder.join("known_hosts"),
+                video: None,
             };
-            let window = egui::Context::default();
+            let window = Arc::new(egui::Context::default());
             let remote = Remote::new(runtime.handle().clone(), options, window);
             Self {
                 remote,

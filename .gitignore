@@ -26,3 +26,4 @@ rustc-ice-*.txt
 # Screenshots taken while testing
 *.png
 !crates/client/assets/*.png
+!vscode/media/*.png

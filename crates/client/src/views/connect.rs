@@ -374,8 +374,13 @@ mod tests {
             max_height: 1,
             screenshots: "".into(),
             known_hosts: "".into(),
+            video: None,
         };
-        let remote = Remote::new(runtime.handle().clone(), options, context.clone());
+        let remote = Remote::new(
+            runtime.handle().clone(),
+            options,
+            std::sync::Arc::new(context.clone()),
+        );
         let settings = Settings::default();
         let mut form = Form::new(None, &settings);
         let mut frame = |events: Vec<Event>| {

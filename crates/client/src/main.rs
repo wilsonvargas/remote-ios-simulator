@@ -5,6 +5,7 @@
 
 mod app;
 mod apps;
+mod bridge;
 mod clipboard;
 mod discovery;
 mod finger;
@@ -18,7 +19,12 @@ mod theme;
 mod toast;
 mod views;
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    io::{self, BufReader},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
 use anyhow::{Context, Result, anyhow};
 use clap::Parser;
@@ -45,6 +51,9 @@ struct Cli {
     /// Keep the settings and the trusted Macs in this folder, to try the app without changing yours
     #[arg(long, hide = true)]
     data: Option<PathBuf>,
+    /// Do not open a window, and let another program show the simulators
+    #[arg(long, hide = true)]
+    bridge: bool,
 }
 
 fn main() -> Result<()> {
@@ -68,13 +77,21 @@ fn main() -> Result<()> {
             Some(data) => data.join("known_hosts"),
             None => home.join(".ssh").join("known_hosts"),
         },
+        video: None,
     };
+    let runtime = tokio::runtime::Runtime::new()?;
+    let handle = runtime.handle().clone();
+    if cli.bridge {
+        let input = BufReader::new(io::stdin());
+        let result = bridge::run(handle, options, input, io::stdout());
+        // Leaves time to say goodbye to the Mac.
+        runtime.shutdown_timeout(Duration::from_millis(500));
+        return result;
+    }
     let settings = cli
         .data
         .or_else(|| dirs::config_dir().map(|folder| folder.join("rsim")));
     let settings = Settings::load(settings.map(|folder| folder.join("settings.json")));
-    let runtime = tokio::runtime::Runtime::new()?;
-    let handle = runtime.handle().clone();
 
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))?;
     let icon = Arc::new(icon);
@@ -96,7 +113,7 @@ fn main() -> Result<()> {
         },
         Box::new(move |creation| {
             let context = &creation.egui_ctx;
-            let remote = Remote::new(handle, options, context.clone());
+            let remote = Remote::new(handle, options, Arc::new(context.clone()));
             let app = app::App::new(context, remote, settings, cli.host, icon);
             Ok(Box::new(app))
         }),

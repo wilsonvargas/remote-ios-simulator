@@ -24,6 +24,9 @@ use crate::ssh::{self, Ssh, quote};
 /// How many pieces of the stream wait for the decoder before the Mac is asked to slow down.
 const BUFFERED: usize = 16;
 
+/// Takes the video of a simulator, given by its identifier, one H.264 picture at a time.
+pub type VideoSink = Arc<dyn Fn(&str, &[u8]) + Send + Sync>;
+
 /// What the window shows.
 #[derive(Default)]
 pub struct State {
@@ -65,6 +68,8 @@ pub struct Options {
     pub udid: String,
     pub max_height: u32,
     pub screenshots: PathBuf,
+    /// Who takes the video instead of decoding it here.
+    pub video: Option<VideoSink>,
 }
 
 pub struct Stream {
@@ -103,7 +108,7 @@ impl Stream {
                 chunks: incoming,
                 current: io::Cursor::default(),
             };
-            let result = receive(incoming, &decoder_shared, &options.screenshots);
+            let result = receive(incoming, &decoder_shared, &options);
             // What the agent or the connection said is more useful than how the stream ended.
             let failure = failure
                 .lock()
@@ -202,7 +207,7 @@ impl Read for Incoming {
 }
 
 /// Handles the agent's messages until it disconnects.
-fn receive(mut stream: impl Read, shared: &Shared, screenshots: &Path) -> Result<()> {
+fn receive(mut stream: impl Read, shared: &Shared, options: &Options) -> Result<()> {
     skip_to_magic(&mut stream).context("could not start the agent")?;
     let mut decoder = Decoder::new().context("could not create the video decoder")?;
     let mut device_name = String::from("simulator");
@@ -213,6 +218,10 @@ fn receive(mut stream: impl Read, shared: &Shared, screenshots: &Path) -> Result
                 shared.update(|state| state.device = Some(device));
             }
             AgentMessage::Video(data) => {
+                if let Some(video) = &options.video {
+                    video(&options.udid, &data);
+                    continue;
+                }
                 let start = Instant::now();
                 if let Some(frame) = decode(&mut decoder, &data)? {
                     shared.update(|state| {
@@ -222,7 +231,7 @@ fn receive(mut stream: impl Read, shared: &Shared, screenshots: &Path) -> Result
                 }
             }
             AgentMessage::Screenshot(png) => {
-                let notice = match save(&png, screenshots, &device_name) {
+                let notice = match save(&png, &options.screenshots, &device_name) {
                     Ok(path) => Notice::Saved(path),
                     Err(error) => Notice::Problem(format!("{error:#}")),
                 };
@@ -279,6 +288,16 @@ mod tests {
         formats::{RgbSliceU8, YUVBuffer},
     };
 
+    fn options() -> Options {
+        Options {
+            agent: "agent".into(),
+            udid: "A".into(),
+            max_height: 900,
+            screenshots: "unused".into(),
+            video: None,
+        }
+    }
+
     fn shared() -> Shared {
         Shared {
             state: Mutex::default(),
@@ -314,7 +333,7 @@ mod tests {
             message.write_to(&mut stream).unwrap();
         }
         let shared = shared();
-        receive(stream.as_slice(), &shared, Path::new("unused")).unwrap();
+        receive(stream.as_slice(), &shared, &options()).unwrap();
 
         let state = shared.lock();
         assert_eq!(state.notice, Some(Notice::Problem("a problem".into())));
@@ -328,12 +347,7 @@ mod tests {
 
     #[test]
     fn explains_an_agent_that_did_not_start() {
-        let error = receive(
-            b"zsh: no such file".as_slice(),
-            &shared(),
-            Path::new("unused"),
-        )
-        .unwrap_err();
+        let error = receive(b"zsh: no such file".as_slice(), &shared(), &options()).unwrap_err();
         assert!(error.to_string().contains("could not start the agent"));
     }
 }

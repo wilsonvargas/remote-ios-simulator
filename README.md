@@ -2,7 +2,8 @@
 
 <img src="crates/client/assets/icon.png" alt="" width="96">
 
-Usa el simulador de iOS de una Mac desde una ventana en Windows o Linux.
+Usa el simulador de iOS de una Mac desde Windows o Linux, en una ventana o en una pestaña de Visual
+Studio Code.
 
 El simulador y la compilación corren en la Mac, que debe tener Xcode. El cliente muestra la
 pantalla, envía los toques y guarda las capturas. Todo viaja por SSH, así que el agente no abre
@@ -18,6 +19,7 @@ ningún puerto en la Mac.
 | `crates/protocol` | Mensajes que intercambian el agente y los clientes |
 | `crates/agent` | `rsim-agent`: controla y transmite el simulador desde la Mac |
 | `crates/client` | `rsim`: la app para Windows y Linux |
+| `vscode` | La extensión para Visual Studio Code, que usa `rsim` sin ventana |
 
 ## Uso
 
@@ -60,6 +62,13 @@ la contenga. Las compiladas para dispositivos reales no funcionan en él. En Lin
 pueden arrastrar a la ventana, así que usa el botón.
 
 Las capturas se guardan en `Imágenes/RemoteSimulator`. `rsim --help` muestra las opciones.
+
+## Visual Studio Code
+
+La extensión muestra los simuladores en una pestaña, junto al código. Se instala desde su archivo
+`.vsix` con **Extensions: Install from VSIX…** (con doble clic lo puede abrir el instalador de Visual
+Studio, que es otro programa), e incluye `rsim` y el agente. Su uso está en
+[vscode/README.md](vscode/README.md). A diferencia de la app, cerrar la pestaña no apaga el simulador.
 
 ## Diagnóstico desde la Mac
 
@@ -150,7 +159,7 @@ cargo run -p rsim -- ana@127.0.0.1:2222 --agent rsim-agent
 ```
 
 Para publicar una versión, cambia `version` en `Cargo.toml` y sube una etiqueta con el mismo número,
-por ejemplo `v0.1.0`. GitHub Actions compila los binarios y los deja en un borrador de release.
+por ejemplo `v0.1.0`. `vscode/package.json` tiene que llevar la misma versión. GitHub Actions compila los binarios y los deja en un borrador de release.
 
 ## Licencia
 

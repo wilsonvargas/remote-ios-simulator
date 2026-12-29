@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "composite": true, "strict": true, "noUnusedLocals": true, "noUnusedParameters": true,
+    "target": "es2022", "lib": ["es2022", "dom", "dom.iterable"], "types": [],
+    "module": "es2022", "moduleResolution": "bundler", "skipLibCheck": true,
+    "rootDir": ".", "outDir": "../out/webview"
+  },
+  "include": ["."]
+}

@@ -71,9 +71,11 @@ jobs:
         include:
           - os: windows-latest
             package: rsim-windows-x64
+            extension: win32-x64
           # The oldest one available, because the binary needs its glibc or a newer one.
           - os: ubuntu-22.04
             package: rsim-linux-x64
+            extension: linux-x64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -117,6 +119,23 @@ jobs:
           path: |
             ${{ matrix.package }}.tar.gz
             ${{ matrix.package }}.zip
+          if-no-files-found: error
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Package the extension for Visual Studio Code
+        working-directory: vscode
+        run: |
+          grep -qF "\"version\": \"$(../target/release/rsim --version | cut -d' ' -f2)\"" package.json
+          npm ci
+          npm test
+          cp -r "../$PACKAGE" bin
+          npm run package -- --target ${{ matrix.extension }} --out "../rsim-vscode-${{ matrix.extension }}.vsix"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rsim-vscode-${{ matrix.extension }}
+          path: rsim-vscode-${{ matrix.extension }}.vsix
           if-no-files-found: error
 
   draft:
