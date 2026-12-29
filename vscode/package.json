@@ -2,7 +2,7 @@
   "name": "remote-simulator",
   "displayName": "RemoteSimulator",
   "description": "Use the iOS Simulators of a Mac in a tab, from Windows or Linux",
-  "version": "0.5.0",
+  "version": "1.0.0",
   "publisher": "wilsonvargas",
   "license": "MIT",
   "repository": {

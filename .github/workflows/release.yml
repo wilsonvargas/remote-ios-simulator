@@ -1,4 +1,5 @@
-# A `v*` tag leaves a draft release with the binaries, to be published by hand.
+# Builds the apps, the installer for Windows and the extension for Visual Studio Code.
+# A `v*` tag leaves them in a draft release, to be published by hand.
 # Running it by hand only builds them.
 name: Release
 
@@ -119,6 +120,37 @@ jobs:
           path: |
             ${{ matrix.package }}.tar.gz
             ${{ matrix.package }}.zip
+          if-no-files-found: error
+
+      - name: Build the installer for Windows
+        if: runner.os == 'Windows'
+        run: '"/c/Program Files (x86)/Inno Setup 6/ISCC.exe" installer/windows.iss'
+      - name: The installer installs, updates and uninstalls
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $folder = "$env:LOCALAPPDATA\Programs\RemoteSimulator"
+          $shortcut = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\RemoteSimulator.lnk"
+          function Invoke-Silently($program) {
+            $process = Start-Process $program "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER" -Wait -PassThru
+            if ($process.ExitCode -ne 0) { throw "$program ended with $($process.ExitCode)" }
+          }
+          foreach ($time in 1, 2) {
+            Invoke-Silently ".\$env:PACKAGE-setup.exe"
+            foreach ($file in Get-ChildItem $env:PACKAGE) {
+              if ((Get-FileHash $file).Hash -ne (Get-FileHash "$folder\$($file.Name)").Hash) { throw "$file is different" }
+            }
+            if (-not (Test-Path $shortcut)) { throw "There is no shortcut" }
+            & "$folder\rsim.exe" --version
+            if ($LASTEXITCODE -ne 0) { throw "The installed app does not start" }
+          }
+          Invoke-Silently "$folder\unins000.exe"
+          if ((Test-Path $folder) -or (Test-Path $shortcut)) { throw "Something was left installed" }
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Windows'
+        with:
+          name: ${{ matrix.package }}-setup
+          path: ${{ matrix.package }}-setup.exe
           if-no-files-found: error
 
       - uses: actions/setup-node@v6

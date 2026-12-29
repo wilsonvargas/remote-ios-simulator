@@ -9,8 +9,21 @@ El simulador y la compilación corren en la Mac, que debe tener Xcode. El client
 pantalla, envía los toques y guarda las capturas. Todo viaja por SSH, así que el agente no abre
 ningún puerto en la Mac.
 
-> **Estado: prototipo.** Todavía no hay una versión publicada, así que por ahora hay que compilarlo.
-> Los paquetes publicados no necesitarán Rust en ningún equipo.
+## Instalación
+
+Descarga de [Releases](https://github.com/wilsonvargas/remote-ios-simulator/releases) lo que vayas a
+usar. En la Mac no hay que instalar nada.
+
+| Archivo | Para |
+|---|---|
+| `rsim-windows-x64-setup.exe` | Instalar la app en Windows. No pide permisos de administrador |
+| `rsim-windows-x64.zip` | Usar la app en Windows sin instalarla |
+| `rsim-linux-x64.tar.gz` | Usar la app en Linux |
+| `rsim-vscode-win32-x64.vsix` | La extensión para Visual Studio Code en Windows |
+| `rsim-vscode-linux-x64.vsix` | La extensión para Visual Studio Code en Linux |
+
+El instalador no está firmado, así que Windows puede avisar de que no reconoce la app. Para seguir,
+pulsa **Más información** y **Ejecutar de todas formas**. Para actualizar, ejecuta el instalador nuevo.
 
 ## Estructura
 
@@ -24,7 +37,7 @@ ningún puerto en la Mac.
 ## Uso
 
 En la Mac necesitas Xcode completo y **Sesión remota** activada en Ajustes del Sistema → General →
-Compartir. En Windows o Linux, descomprime el paquete y abre `rsim`:
+Compartir. En Windows o Linux, abre la app:
 
 1. Escribe la IP de la Mac o pulsa **Search** para buscarla en tu red.
 2. Entra con tu usuario y contraseña de la Mac. Si dejas la contraseña vacía, usa tus claves SSH.
@@ -76,17 +89,17 @@ Con el agente que instaló la app, o con el del paquete `rsim-agent-macos`:
 
 ```sh
 cd ~/Library/Application\ Support/RemoteSimulator
-./rsim-agent-0.5.0 list            # simuladores; * indica los encendidos
-./rsim-agent-0.5.0 doctor          # versiones y transporte de toques que se usará
-./rsim-agent-0.5.0 swipe 0.8 0.5 0.2 0.5
-./rsim-agent-0.5.0 tap 0.5 0.5
-./rsim-agent-0.5.0 home
-./rsim-agent-0.5.0 key 4           # la tecla A; es su número en las tablas de USB HID
-./rsim-agent-0.5.0 copy 'año'      # texto para pegar en el simulador
-./rsim-agent-0.5.0 pinch           # separa dos dedos; con --close los junta
-./rsim-agent-0.5.0 rotate landscape-left
-./rsim-agent-0.5.0 install ~/MiApp.app
-./rsim-agent-0.5.0 screenshot ~/pantalla.png
+./rsim-agent-1.0.0 list            # simuladores; * indica los encendidos
+./rsim-agent-1.0.0 doctor          # versiones y transporte de toques que se usará
+./rsim-agent-1.0.0 swipe 0.8 0.5 0.2 0.5
+./rsim-agent-1.0.0 tap 0.5 0.5
+./rsim-agent-1.0.0 home
+./rsim-agent-1.0.0 key 4           # la tecla A; es su número en las tablas de USB HID
+./rsim-agent-1.0.0 copy 'año'      # texto para pegar en el simulador
+./rsim-agent-1.0.0 pinch           # separa dos dedos; con --close los junta
+./rsim-agent-1.0.0 rotate landscape-left
+./rsim-agent-1.0.0 install ~/MiApp.app
+./rsim-agent-1.0.0 screenshot ~/pantalla.png
 ```
 
 Las coordenadas son fracciones de la pantalla: `0 0` es la esquina superior izquierda y `1 1` la
@@ -159,7 +172,9 @@ cargo run -p rsim -- ana@127.0.0.1:2222 --agent rsim-agent
 ```
 
 Para publicar una versión, cambia `version` en `Cargo.toml` y sube una etiqueta con el mismo número,
-por ejemplo `v0.1.0`. `vscode/package.json` tiene que llevar la misma versión. GitHub Actions compila los binarios y los deja en un borrador de release.
+por ejemplo `v1.0.0`. `vscode/package.json` tiene que llevar la misma versión. GitHub Actions compila la
+app, el instalador de Windows (`installer/windows.iss`) y la extensión, y los deja en un borrador de
+release.
 
 ## Licencia
 
