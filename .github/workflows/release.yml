@@ -90,7 +90,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: rsim-agent-macos
-      - run: cargo build --release --locked -p rsim
+      - run: cargo build --release --locked -p rsim -p rsim-launcher
 
       # The app installs the agent on the Mac, and looks for it by this name in its own folder.
       - name: Gather what both packages have
@@ -111,7 +111,9 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           cp target/release/rsim.exe "$PACKAGE"
-          "$PACKAGE/rsim.exe" --version
+          # Terminals find it before the other one, and wait for it.
+          cp target/release/rsim-launcher.exe "$PACKAGE/rsim.com"
+          "$PACKAGE/rsim.com" --version
           7z a "$PACKAGE.zip" "$PACKAGE"
 
       - uses: actions/upload-artifact@v7
@@ -131,6 +133,7 @@ jobs:
         run: |
           $folder = "$env:LOCALAPPDATA\Programs\RemoteSimulator"
           $shortcut = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\RemoteSimulator.lnk"
+          $path = [Environment]::GetEnvironmentVariable("Path", "User")
           $silently = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER"
           # Without `-Wait`, PowerShell does not wait for programs that have windows.
           function Invoke-Program($program, $arguments) {
@@ -138,15 +141,19 @@ jobs:
             if ($process.ExitCode -ne 0) { throw "$program ended with $($process.ExitCode)" }
           }
           foreach ($time in 1, 2) {
-            Invoke-Program ".\$env:PACKAGE-setup.exe" $silently
+            Invoke-Program ".\$env:PACKAGE-setup.exe" "$silently /TASKS=addtopath"
             foreach ($file in Get-ChildItem $env:PACKAGE) {
               if ((Get-FileHash $file).Hash -ne (Get-FileHash "$folder\$($file.Name)").Hash) { throw "$file is different" }
             }
             if (-not (Test-Path $shortcut)) { throw "There is no shortcut" }
             Invoke-Program "$folder\rsim.exe" "--version"
+            $folders = [Environment]::GetEnvironmentVariable("Path", "User") -split ";"
+            if (@($folders -eq $folder).Count -ne 1) { throw "It is not in the PATH once" }
           }
           Invoke-Program "$folder\unins000.exe" $silently
           if ((Test-Path $folder) -or (Test-Path $shortcut)) { throw "Something was left installed" }
+          $left = [Environment]::GetEnvironmentVariable("Path", "User")
+          if ("$left".TrimEnd(";") -ne "$path".TrimEnd(";")) { throw "The PATH is not the one there was" }
       - uses: actions/upload-artifact@v7
         if: runner.os == 'Windows'
         with:

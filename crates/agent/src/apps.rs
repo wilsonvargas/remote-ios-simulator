@@ -83,21 +83,34 @@ fn install_app(udid: &str, app: &Path) -> Result<String> {
     Ok(name(app))
 }
 
-/// Windows does not keep this permission, neither in folders nor in archives.
-fn make_executable(app: &Path, info: &Path) -> Result<()> {
-    let program = simctl::run(
-        "plutil",
+/// Opens an app that is installed, again if it was already open.
+pub fn launch(udid: &str, app: &Path) -> Result<()> {
+    let info = app.join("Info.plist");
+    let bundle = read_info(&info, "CFBundleIdentifier").context("the app has no identifier")?;
+    simctl::run(
+        "xcrun",
         &[
-            "-extract",
-            "CFBundleExecutable",
-            "raw",
-            "-o",
-            "-",
-            text(info)?,
+            "simctl",
+            "launch",
+            "--terminate-running-process",
+            udid,
+            &bundle,
         ],
     )
-    .context("the app does not say which its program is")?;
-    let program = app.join(program.trim());
+    .map(drop)
+}
+
+/// A text of the `Info.plist` of an app.
+fn read_info(info: &Path, key: &str) -> Result<String> {
+    let value = simctl::run("plutil", &["-extract", key, "raw", "-o", "-", text(info)?])?;
+    Ok(value.trim().to_owned())
+}
+
+/// Windows does not keep this permission, neither in folders nor in archives.
+fn make_executable(app: &Path, info: &Path) -> Result<()> {
+    let program = read_info(info, "CFBundleExecutable")
+        .context("the app does not say which its program is")?;
+    let program = app.join(program);
     ensure!(program.is_file(), "the app has no program");
     simctl::run("chmod", &["+x", text(&program)?]).map(drop)
 }

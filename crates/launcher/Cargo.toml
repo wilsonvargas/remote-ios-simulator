@@ -1,0 +1,17 @@
+[package]
+name = "rsim-launcher"
+description = "Lets the terminals of Windows wait for rsim.exe"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
+[build-dependencies]
+winresource = "0.1.34"

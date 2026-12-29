@@ -23,7 +23,16 @@ program the first time.
 | Paste | Copy on this computer and press Ctrl+V in the simulator |
 | Install an app | Use the button of the tab, or right-click an `.app` or `.ipa` in the explorer |
 
-The app has to be built for the simulator. Shortcuts that do not edit text, like Ctrl+Shift+P, still
+## Run your project
+
+The play button of the list builds the open project on the Mac and opens it in the simulator. The button next
+to it also updates the app whenever you save. It works with .NET MAUI, Flutter, React Native and Expo, and the
+Mac needs their tools.
+[More about it](https://github.com/wilsonvargas/remote-ios-simulator#running-your-project).
+
+## Good to know
+
+An app that you install has to be built for the simulator. Shortcuts that do not edit text, like Ctrl+Shift+P, still
 work in Visual Studio Code. Closing the tab leaves the simulator on; the button in the list turns it
 off.
 

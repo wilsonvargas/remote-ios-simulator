@@ -1,6 +1,13 @@
 //! One SSH connection to the Mac, which every command shares.
 
-use std::{convert::Infallible, fmt, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    convert::Infallible,
+    fmt,
+    io::{self, Write},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
 use anyhow::{Context, Result, anyhow, bail};
 use russh::{
@@ -44,18 +51,26 @@ impl HostKeyQuestion {
 
 /// The Mac or the user said no, so trying again with the same login is pointless.
 #[derive(Debug)]
-pub struct Refused(String);
+pub struct Refused {
+    text: String,
+    /// Whether it could work with a password.
+    pub needs_password: bool,
+}
 
 impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.text)
     }
 }
 
 impl std::error::Error for Refused {}
 
 pub fn refused(text: impl Into<String>) -> anyhow::Error {
-    Refused(text.into()).into()
+    Refused {
+        text: text.into(),
+        needs_password: false,
+    }
+    .into()
 }
 
 type Ask = Box<dyn Fn(HostKeyQuestion) + Send>;
@@ -161,6 +176,38 @@ impl Ssh {
         finish(&mut read).await
     }
 
+    /// Runs a command that prints here, and returns its status. When something arrives in `stop`,
+    /// its input ends, and it has to do the same.
+    pub async fn attach(&self, command: &str, mut stop: oneshot::Receiver<()>) -> Result<u32> {
+        let (mut read, write) = self.start(command).await?.split();
+        let (mut output, mut errors) = (Printer::default(), Printer::default());
+        let (mut status, mut stopped) = (None, false);
+        loop {
+            // Something that the command left running may keep the channel open.
+            let patience = match status {
+                Some(_) => Duration::from_secs(1),
+                None => Duration::MAX,
+            };
+            let message = tokio::select! {
+                message = timeout(patience, read.wait()) => message.unwrap_or(None),
+                _ = &mut stop, if !stopped => {
+                    stopped = true;
+                    let _ = write.eof().await;
+                    continue;
+                }
+            };
+            match message {
+                Some(ChannelMsg::Data { data }) => output.print(&data, io::stdout()),
+                Some(ChannelMsg::ExtendedData { data, .. }) => errors.print(&data, io::stderr()),
+                Some(ChannelMsg::ExitStatus { exit_status }) => status = Some(exit_status),
+                Some(_) => {}
+                None => break,
+            }
+        }
+        let _ = write.close().await;
+        status.context("The connection was lost")
+    }
+
     /// Like `run`, but the command also receives `input`.
     pub async fn run_with_input(&self, command: &str, input: Vec<u8>) -> Result<String> {
         let (mut read, write) = self.start(command).await?.split();
@@ -176,6 +223,26 @@ impl Ssh {
             result = finish(&mut read) => result,
             never = sending => match never {},
         }
+    }
+}
+
+/// Writes what a command prints as it arrives.
+#[derive(Default)]
+struct Printer(Vec<u8>);
+
+impl Printer {
+    fn print(&mut self, data: &[u8], mut output: impl Write) {
+        self.0.extend_from_slice(data);
+        // A character can arrive in two parts, and the terminal of Windows needs it whole.
+        let end = match std::str::from_utf8(&self.0) {
+            Err(error) if error.error_len().is_none() => error.valid_up_to(),
+            _ => self.0.len(),
+        };
+        let text = String::from_utf8_lossy(&self.0[..end]);
+        // Nobody may be reading.
+        let _ = output.write_all(text.as_bytes());
+        let _ = output.flush();
+        self.0.drain(..end);
     }
 }
 
@@ -259,9 +326,32 @@ async fn use_keys(handle: &mut Handle<Verifier>, user: &str) -> Result<()> {
             return Ok(());
         }
     }
-    Err(refused(
-        "Enter your password. The Mac did not accept any SSH key from this computer",
-    ))
+    let text = "Enter your password. The Mac did not accept any SSH key from this computer";
+    Err(Refused {
+        text: text.into(),
+        needs_password: true,
+    }
+    .into())
+}
+
+/// Reads `host`, `host:port` or `[IPv6]:port`.
+pub fn parse_address(text: &str) -> Option<(String, u16)> {
+    let text = text.trim();
+    if let Some((host, rest)) = text.strip_prefix('[').and_then(|text| text.split_once(']')) {
+        let port = match rest.strip_prefix(':') {
+            Some(port) => port.parse().ok()?,
+            None if rest.is_empty() => DEFAULT_PORT,
+            None => return None,
+        };
+        return (!host.is_empty()).then(|| (host.to_owned(), port));
+    }
+    let (host, port) = match text.split_once(':') {
+        // With more than one colon it is an IPv6 address.
+        Some((host, port)) if !port.contains(':') => (host, port.parse().ok()?),
+        _ => (text, DEFAULT_PORT),
+    };
+    let valid = !host.is_empty() && !host.contains(char::is_whitespace);
+    valid.then(|| (host.to_owned(), port))
 }
 
 /// Quotes an argument for the shell on the Mac.

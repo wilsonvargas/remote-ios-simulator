@@ -1,5 +1,6 @@
 //! Types shared by the Mac agent and the Windows/Linux clients.
 
+pub mod project;
 pub mod wire;
 
 use serde::{Deserialize, Serialize};

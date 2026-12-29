@@ -27,7 +27,7 @@ body:
     id: version
     attributes:
       label: Version of RemoteSimulator
-      placeholder: 1.0.0
+      placeholder: 1.1.0
     validations:
       required: true
   - type: input
@@ -54,5 +54,5 @@ body:
       description: |
         If you can, run this in a terminal of the Mac, with your version. Remove your user name if it appears.
 
-        `~/Library/Application\ Support/RemoteSimulator/rsim-agent-1.0.0 doctor`
+        `~/Library/Application\ Support/RemoteSimulator/rsim-agent-1.1.0 doctor`
       render: text

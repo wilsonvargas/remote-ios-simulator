@@ -18,6 +18,7 @@ use openh264::{
 };
 use rsim_protocol::{
     Device, Orientation, Point, TouchPhase,
+    project::Files,
     wire::{AgentMessage, ClientMessage, MAGIC},
 };
 use russh::{
@@ -56,6 +57,14 @@ struct Mac {
     orientation: Orientation,
     /// How many apps were installed.
     apps: usize,
+    /// The files of the projects that were sent.
+    projects: HashMap<String, Files>,
+    /// What was done with the projects.
+    project_log: Vec<String>,
+    /// Whether the server of React Native is running.
+    serving: bool,
+    /// Commands with this text fail.
+    failing: Option<String>,
     clients: Vec<Handle>,
 }
 
@@ -161,6 +170,15 @@ impl FakeMac {
 
     pub fn apps(&self) -> usize {
         self.mac.lock().unwrap().apps
+    }
+
+    /// What was done with the projects since the last time.
+    pub fn take_project_log(&self) -> Vec<String> {
+        std::mem::take(&mut self.mac.lock().unwrap().project_log)
+    }
+
+    pub fn fail_commands_with(&self, text: Option<&str>) {
+        self.mac.lock().unwrap().failing = text.map(str::to_owned);
     }
 
     pub fn home_presses(&self) -> usize {
@@ -302,6 +320,9 @@ fn run(command: &str, mac: &SharedMac, input: mpsc::Receiver<Vec<u8>>, output: &
     if !installed && !agent.ends_with("agent") {
         return 127;
     }
+    if let Some(arguments) = arguments.strip_prefix("project ") {
+        return run_project(arguments, mac, input, output);
+    }
     let arguments: Vec<_> = arguments
         .split(' ')
         .map(|argument| argument.trim_matches('\''))
@@ -329,6 +350,71 @@ fn run(command: &str, mac: &SharedMac, input: mpsc::Receiver<Vec<u8>>, output: &
             output.write(b"Text from a login shell\nFake\n".to_vec());
         }
         ["stream", "--udid", udid, "--max-height", _] => stream(udid, mac, input, output),
+        _ => return 2,
+    }
+    0
+}
+
+/// Does what the agent does with projects, without building anything.
+fn run_project(
+    arguments: &str,
+    mac: &SharedMac,
+    input: mpsc::Receiver<Vec<u8>>,
+    output: &Output,
+) -> u32 {
+    let mut parts = arguments.splitn(3, ' ');
+    let mut next = || parts.next().unwrap_or_default();
+    let (action, name, rest) = (next(), next(), next());
+    let log = |text: String| mac.lock().unwrap().project_log.push(text);
+    match action {
+        "files" => {
+            let files = mac.lock().unwrap().projects.get(name).cloned();
+            let json = serde_json::to_string(&files.unwrap_or_default()).unwrap();
+            output.write(format!("Text from a login shell\n{json}\n").into_bytes());
+        }
+        "update" => {
+            let received: Vec<u8> = input.iter().flatten().collect();
+            let end = received.iter().position(|byte| *byte == b'\n').unwrap();
+            let (list, archive) = (&received[..end], &received[end + 1..]);
+            assert_eq!(rest, format!("--size {}", archive.len()));
+            let files: Files = serde_json::from_slice(list).unwrap();
+            let mut sent = Vec::new();
+            if !archive.is_empty() {
+                let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(archive));
+                for entry in archive.entries().unwrap() {
+                    let path = entry.unwrap().path().unwrap().into_owned();
+                    sent.push(path.to_str().unwrap().replace('\\', "/"));
+                }
+            }
+            log(format!("update {}", sent.join(" ")));
+            mac.lock().unwrap().projects.insert(name.into(), files);
+        }
+        "run" => {
+            log(format!("run {rest}"));
+            // The two bytes of a letter arrive apart.
+            output.write(vec![0xc3]);
+            output.write(vec![0xb1, b'\n']);
+            let failing = mac.lock().unwrap().failing.clone();
+            if failing.is_some_and(|text| rest.contains(&text)) {
+                return 1;
+            }
+            if rest.contains("localhost:8081") {
+                return u32::from(!mac.lock().unwrap().serving);
+            }
+            // These only end when they are told to.
+            if rest.contains("flutter run") || rest.contains(" start --port") {
+                let is_server = rest.contains(" start --port");
+                mac.lock().unwrap().serving |= is_server;
+                input.iter().for_each(drop);
+                mac.lock().unwrap().serving &= !is_server;
+                log("stopped".into());
+                return 143;
+            }
+        }
+        "open" => {
+            log(format!("open {rest}"));
+            output.write(b"Text from a login shell\nFake\n".to_vec());
+        }
         _ => return 2,
     }
     0

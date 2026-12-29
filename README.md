@@ -21,6 +21,7 @@ matter which framework or IDE you use.
 - [Installation](#installation)
 - [Getting started](#getting-started)
 - [Using a simulator](#using-a-simulator)
+- [Running your project](#running-your-project)
 - [Visual Studio Code](#visual-studio-code)
 - [Command-line options](#command-line-options)
 - [Security and privacy](#security-and-privacy)
@@ -38,6 +39,7 @@ matter which framework or IDE you use.
 - **Your keyboard**, including iOS shortcuts such as ⌘C and ⌘V.
 - **Paste in the simulator** the text you copied on your computer.
 - **Rotate** the device.
+- **Run your project** from any editor: .NET MAUI, Flutter, React Native, Expo and others.
 - **Install apps** by dropping them on the window.
 - **Screenshots** at native resolution, saved on your computer.
 - **Several simulators at once**, each in its own window.
@@ -53,6 +55,7 @@ matter which framework or IDE you use.
 | **Windows** | Windows 10 or later, 64-bit |
 | **Linux** | x86-64, with glibc 2.35 or later (such as Ubuntu 22.04), and X11 or Wayland |
 | **Visual Studio Code** | 1.90 or later, only for the extension |
+| **To run projects** | On the Mac, the tools that build them, such as .NET or Flutter |
 
 Your computer has to reach the Mac over SSH.
 
@@ -174,6 +177,72 @@ On Linux with Wayland, use the button, because apps cannot be dropped on the win
 They have the native resolution of the device, and are saved in the `RemoteSimulator` folder inside your
 pictures folder. Use `--screenshots` to choose another one.
 
+## Running your project
+
+iOS apps can only be built on a Mac. `rsim run` copies your project to it, builds it there, and opens the
+app in the simulator:
+
+```sh
+cd my-app
+rsim run --mac ana@mac.local    # the first time
+rsim run                        # then, it uses the last Mac
+rsim run --watch                # updates the app whenever you save a file
+```
+
+It uses the simulator that is on. If there is none, it turns on an iPhone. Open that simulator in
+RemoteSimulator to see it.
+
+| Project | What the Mac needs | With `--watch`, when you save |
+|---|---|---|
+| .NET MAUI, .NET for iOS | The .NET SDK with the `maui` or `ios` workload | It is built and opened again |
+| Flutter | Flutter and CocoaPods | Hot reload |
+| React Native, Expo | Node.js and CocoaPods | Fast Refresh |
+| Others | What your command uses | It is built and opened again |
+
+Changes in native code or in dependencies always build the app again. Without `--watch`, React Native and
+Expo apps are built in `Release`, because they do not have a server to load their code from.
+
+For other projects, say how to build them on the Mac and where that leaves the app:
+
+```sh
+rsim run --command "xcodebuild -scheme App -sdk iphonesimulator -derivedDataPath out" \
+         --app out/Build/Products/Debug-iphonesimulator
+```
+
+| Option | What it does |
+|---|---|
+| `PROJECT` | The folder of the project, or its `.csproj`. By default, the current folder |
+| `--mac <USER@HOST>` | The Mac to use. By default, the last one |
+| `--simulator <NAME>` | The name or the identifier of the simulator |
+| `--watch` | Keeps running, and updates the app when a file changes |
+| `--root <FOLDER>` | What to copy. By default, the Git repository or the solution of the project |
+| `--command <COMMAND>`, `--app <PATH>` | How to build other projects, and where the app is left |
+| `-- <ARGUMENTS>` | More arguments for the tool that builds it, such as `-- --dart-define KEY=value` |
+
+There is no debugger with breakpoints.
+
+### From your editor
+
+In a terminal, `rsim` has to be in the `PATH`. The installer for Windows can add it. In Windows, use
+`rsim.com` where the editor asks for a program: unlike `rsim.exe`, it waits until the app is open.
+
+| Editor | Where |
+|---|---|
+| Visual Studio Code | The buttons of [the extension](#visual-studio-code) |
+| Visual Studio | **Tools > External Tools**. Arguments: `run "$(ProjectDir)."`. Turn on **Use Output window** |
+| Rider, Android Studio, IntelliJ | **Settings > Tools > External Tools**. Arguments: `run "$ProjectFileDir$"` |
+| Others | Any terminal |
+
+These windows cannot ask for a password. Use an SSH key without a passphrase, or put the password in the
+`RSIM_PASSWORD` environment variable.
+
+### What is copied
+
+The files go to `~/Library/Caches/RemoteSimulator/projects` on the Mac, and the next times only the ones
+that changed. Git folders, the results of builds and downloaded packages are not sent, but **files that Git
+ignores are**, such as `.env`, because the app may need them. To leave out others, write them in a
+`.rsimignore` file, with the format of a `.gitignore`.
+
 ## Visual Studio Code
 
 The extension shows each simulator in a tab.
@@ -183,7 +252,8 @@ The extension shows each simulator in a tab.
 3. Choose a simulator.
 
 Touches, the keyboard and pasting work as in the app. You can also right-click an `.app` or an `.ipa` in the
-explorer to install it. Shortcuts that do not edit text, such as Ctrl+Shift+P, still work in Visual Studio
+explorer to install it. The play button of the list [runs your project](#running-your-project), and the one next
+to it also updates the app whenever you save. Shortcuts that do not edit text, such as Ctrl+Shift+P, still work in Visual Studio
 Code.
 
 Unlike in the app, closing a tab leaves the simulator on. Use the button in the list to turn it off.
@@ -192,6 +262,7 @@ Unlike in the app, closing a tab leaves the simulator on. Use the button in the 
 |---|---|
 | `remoteSimulator.programPath` | Uses another `rsim` instead of the one in the extension |
 | `remoteSimulator.programArguments` | Adds arguments for `rsim`, such as `--max-height` and `1200` |
+| `remoteSimulator.runArguments` | Adds arguments for `rsim run`, such as `--` and `--flavor=dev` |
 
 More in [vscode/README.md](vscode/README.md).
 
@@ -199,7 +270,10 @@ More in [vscode/README.md](vscode/README.md).
 
 ```sh
 rsim [OPTIONS] [HOST]
+rsim run [OPTIONS] [PROJECT]
 ```
+
+These are for the windows. For `rsim run`, see [Running your project](#running-your-project).
 
 | Option | What it does |
 |---|---|
@@ -217,6 +291,8 @@ rsim [OPTIONS] [HOST]
 - **Your SSH keys** are only used when the password is empty: `id_ed25519`, `id_ecdsa` or `id_rsa`, from
   `~/.ssh`. Keys with a passphrase are skipped.
 - **Your clipboard** is sent only to your Mac, and only its text, when you use the window of a simulator.
+- **Your projects** are sent only to your Mac, and only when you run them. Building a project runs its code
+  there with your user, so only run projects that you trust.
 - **The network search** only runs when you ask for it. It tries the SSH port of the nearby addresses in
   your private networks.
 
@@ -246,17 +322,17 @@ The agent also works on its own, in a terminal of the Mac:
 
 ```sh
 cd ~/Library/Application\ Support/RemoteSimulator
-./rsim-agent-1.0.0 doctor          # versions, and how touches will be sent
-./rsim-agent-1.0.0 list            # simulators; * marks the ones that are on
-./rsim-agent-1.0.0 tap 0.5 0.5
-./rsim-agent-1.0.0 swipe 0.8 0.5 0.2 0.5
-./rsim-agent-1.0.0 pinch           # moves two fingers apart; --close joins them
-./rsim-agent-1.0.0 home
-./rsim-agent-1.0.0 key 4           # the A key, by its number in the USB HID tables
-./rsim-agent-1.0.0 copy 'hello'    # text to paste in the simulator
-./rsim-agent-1.0.0 rotate landscape-left
-./rsim-agent-1.0.0 install ~/MyApp.app
-./rsim-agent-1.0.0 screenshot ~/screen.png
+./rsim-agent-1.1.0 doctor          # versions, and how touches will be sent
+./rsim-agent-1.1.0 list            # simulators; * marks the ones that are on
+./rsim-agent-1.1.0 tap 0.5 0.5
+./rsim-agent-1.1.0 swipe 0.8 0.5 0.2 0.5
+./rsim-agent-1.1.0 pinch           # moves two fingers apart; --close joins them
+./rsim-agent-1.1.0 home
+./rsim-agent-1.1.0 key 4           # the A key, by its number in the USB HID tables
+./rsim-agent-1.1.0 copy 'hello'    # text to paste in the simulator
+./rsim-agent-1.1.0 rotate landscape-left
+./rsim-agent-1.1.0 install ~/MyApp.app
+./rsim-agent-1.1.0 screenshot ~/screen.png
 ```
 
 Coordinates are fractions of the screen: `0 0` is the top left corner and `1 1` the bottom right one.
@@ -265,7 +341,7 @@ Coordinates are fractions of the screen: `0 0` is the top left corner and `1 1` 
 
 - **Windows:** use **Settings > Apps**, or delete the folder if you used the `.zip`.
 - **Linux:** delete the folder.
-- **Mac:** delete `~/Library/Application Support/RemoteSimulator`.
+- **Mac:** delete `~/Library/Application Support/RemoteSimulator` and `~/Library/Caches/RemoteSimulator`.
 
 ## How it works
 
@@ -305,7 +381,7 @@ Both use private Apple APIs, so an update of Xcode can break them. They are base
 - Home is the only device button.
 - There is no sound.
 - What you copy in the simulator does not reach your computer.
-- RemoteSimulator does not build apps. Build them on the Mac with your usual tools.
+- Your projects are built on the Mac, which needs their tools. There is no debugger with breakpoints.
 
 ## Code signing policy
 
@@ -315,8 +391,8 @@ Both use private Apple APIs, so an update of Xcode can break them. They are base
 Free code signing provided by [SignPath.io](https://signpath.io), certificate by
 [SignPath Foundation](https://signpath.org).
 
-- **What is signed:** the programs for Windows that this project builds, which are `rsim.exe`, its installer
-  and its uninstaller.
+- **What is signed:** the programs for Windows that this project builds, which are `rsim.exe`, `rsim.com`,
+  the installer and the uninstaller.
 - **How it is built:** GitHub Actions builds every release from the source code in this repository, with
   [this workflow](.github/workflows/release.yml).
 - **Committers, reviewers and approvers:** [Wilson Vargas](https://github.com/wilsonvargas). Changes proposed
@@ -324,7 +400,7 @@ Free code signing provided by [SignPath.io](https://signpath.io), certificate by
 
 **Privacy.** This program will not transfer any information to other networked systems unless specifically
 requested by the user or the person installing or operating it. It has no telemetry. It connects to the Mac
-you choose, and sends it your input, the apps you install and, while you use the window of a simulator, the
+you choose, and sends it your input, the apps you install, the projects you run and, while you use the window of a simulator, the
 text in your clipboard. See [Security and privacy](#security-and-privacy).
 
 ## Development
@@ -334,6 +410,7 @@ text in your clipboard. See [Security and privacy](#security-and-privacy).
 | `crates/protocol` | The messages between the agent and the clients |
 | `crates/agent` | `rsim-agent`: controls and streams the simulators, on the Mac |
 | `crates/client` | `rsim`: the app for Windows and Linux |
+| `crates/launcher` | `rsim.com`: lets the terminals of Windows wait for `rsim` |
 | `vscode` | The Visual Studio Code extension, which uses `rsim` without a window |
 | `installer` | The installer for Windows |
 

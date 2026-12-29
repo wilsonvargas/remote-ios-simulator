@@ -7,7 +7,7 @@ use crate::{
     discovery::Host,
     remote::{Link, Remote, Scan},
     settings::{Recent, Settings},
-    ssh::{DEFAULT_PORT, HostKeyQuestion, Login},
+    ssh::{DEFAULT_PORT, HostKeyQuestion, Login, parse_address},
     theme,
 };
 
@@ -80,26 +80,6 @@ impl Form {
             password: self.password.clone(),
         })
     }
-}
-
-/// Reads `host`, `host:port` or `[IPv6]:port`.
-fn parse_address(text: &str) -> Option<(String, u16)> {
-    let text = text.trim();
-    if let Some((host, rest)) = text.strip_prefix('[').and_then(|text| text.split_once(']')) {
-        let port = match rest.strip_prefix(':') {
-            Some(port) => port.parse().ok()?,
-            None if rest.is_empty() => DEFAULT_PORT,
-            None => return None,
-        };
-        return (!host.is_empty()).then(|| (host.to_owned(), port));
-    }
-    let (host, port) = match text.split_once(':') {
-        // With more than one colon it is an IPv6 address.
-        Some((host, port)) if !port.contains(':') => (host, port.parse().ok()?),
-        _ => (text, DEFAULT_PORT),
-    };
-    let valid = !host.is_empty() && !host.contains(char::is_whitespace);
-    valid.then(|| (host.to_owned(), port))
 }
 
 fn show_address(host: &str, port: u16) -> String {

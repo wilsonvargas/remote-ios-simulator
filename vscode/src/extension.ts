@@ -1,4 +1,4 @@
-import { accessSync, chmodSync, constants } from 'node:fs';
+import { accessSync, chmodSync, constants, existsSync } from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { Bridge } from './bridge';
@@ -23,6 +23,8 @@ class Extension implements vscode.Disposable {
   /** The Mac it is connecting to or connected to, and the password that was typed for it. */
   private current: { mac: Mac; typed: string; remembered: boolean } | undefined;
   private last = this.bridge.state;
+  /** The project that is running in a terminal. */
+  private running: vscode.TaskExecution | undefined;
 
   constructor(private readonly context: vscode.ExtensionContext) {
     const devices = new Devices(this.bridge);
@@ -37,6 +39,8 @@ class Extension implements vscode.Disposable {
       ['open', (device?: Device) => this.open(device)],
       ['shutDown', (device?: Device) => this.shutDown(device)],
       ['install', (device?: Device) => this.install(device)],
+      ['run', (folder?: vscode.Uri) => this.run(false, folder)],
+      ['runAndWatch', (folder?: vscode.Uri) => this.run(true, folder)],
       ['installFile', (file: vscode.Uri) => this.install(undefined, file)],
     ];
     for (const [name, run] of commands) {
@@ -236,6 +240,73 @@ class Extension implements vscode.Disposable {
     this.bridge.send({ shut_down: device.udid });
   }
 
+  /** Builds a project on the Mac and opens it in a simulator. */
+  private async run(watch: boolean, given?: vscode.Uri): Promise<void> {
+    if (!this.current || this.bridge.state.link !== 'online') {
+      void vscode.window.showInformationMessage('Connect to a Mac first');
+      return;
+    }
+    if (!vscode.workspace.isTrusted) {
+      void vscode.window.showInformationMessage('Trust this folder first, because its code will run');
+      return;
+    }
+    const { mac, typed } = this.current;
+    const folder = await this.chooseProject(given);
+    const device = folder && (await this.chooseTarget());
+    if (!folder || !device) return;
+    await this.open(device);
+    await vscode.workspace.saveAll(false);
+    const more = vscode.workspace
+      .getConfiguration('remoteSimulator', folder)
+      .get<string[]>('runArguments', []);
+    const options = [folder.fsPath, '--mac', describeMac(mac), '--simulator', device.udid];
+    if (watch) options.push('--watch');
+    const { path: program } = this.program();
+    // In Windows, terminals do not wait for the other one.
+    const forTerminals = program.replace(/\.exe$/i, '.com');
+    const task = new vscode.Task(
+      { type: 'remoteSimulator' },
+      vscode.TaskScope.Workspace,
+      `Run ${path.basename(folder.fsPath)}`,
+      'iOS Simulator',
+      new vscode.ProcessExecution(
+        existsSync(forTerminals) ? forTerminals : program,
+        ['run', ...options, ...more],
+        // Unlike the arguments, other users of this computer cannot see it.
+        { env: { RSIM_PASSWORD: typed || ((await this.context.secrets.get(describeMac(mac))) ?? '') } },
+      ),
+    );
+    task.presentationOptions = {
+      reveal: vscode.TaskRevealKind.Always,
+      panel: vscode.TaskPanelKind.Dedicated,
+      echo: false,
+      clear: true,
+    };
+    this.running?.terminate();
+    this.running = await vscode.tasks.executeTask(task);
+  }
+
+  private async chooseProject(given?: vscode.Uri): Promise<vscode.Uri | undefined> {
+    if (given) return given;
+    const file = vscode.window.activeTextEditor?.document.uri;
+    const active = file && vscode.workspace.getWorkspaceFolder(file);
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    if (folders.length === 0) {
+      void vscode.window.showInformationMessage('Open the folder of the project first');
+      return undefined;
+    }
+    if (active || folders.length === 1) return (active ?? folders[0]).uri;
+    return (await vscode.window.showWorkspaceFolderPick())?.uri;
+  }
+
+  /** The simulator in use, or the one that the user chooses. */
+  private async chooseTarget(): Promise<Device | undefined> {
+    const shown = [...this.panels.values()];
+    const active = shown.find((panel) => panel.isActive);
+    const only = active ?? (shown.length === 1 ? shown[0] : undefined);
+    return only?.device ?? (await this.pick('Run in', () => true));
+  }
+
   private async install(given?: Device, file?: vscode.Uri): Promise<void> {
     const shown = [...this.panels.values()];
     const only = shown.find((panel) => panel.isActive) ?? (shown.length === 1 ? shown[0] : undefined);
@@ -269,6 +340,7 @@ class Extension implements vscode.Disposable {
   }
 
   dispose(): void {
+    this.running?.terminate();
     for (const panel of [...this.panels.values()]) panel.dispose();
     for (const subscription of this.subscriptions.splice(0)) subscription.dispose();
   }

@@ -3,6 +3,7 @@ mod apps;
 mod encoder;
 #[cfg(any(test, target_os = "macos"))]
 mod h264;
+mod project;
 #[cfg(target_os = "macos")]
 mod screen;
 mod simctl;
@@ -12,12 +13,13 @@ mod simulator;
 mod stream;
 mod touch;
 
-use std::{io, path::PathBuf, time::Duration};
+use std::{io, path::PathBuf, process, time::Duration};
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use rsim_protocol::{Orientation, Point};
 
+use project::Project;
 use touch::TransportKind;
 
 /// Drives the iOS Simulator on this Mac.
@@ -86,6 +88,9 @@ enum Command {
         #[arg(long)]
         udid: Option<String>,
     },
+    /// Keep, build and open the projects that `rsim run` sends
+    #[command(subcommand, hide = true)]
+    Project(ProjectCommand),
     /// Turn the device
     Rotate {
         #[arg(value_enum)]
@@ -129,6 +134,36 @@ enum Command {
         #[command(flatten)]
         target: Target,
     },
+}
+
+#[derive(Subcommand)]
+enum ProjectCommand {
+    /// List the files that were received, in JSON
+    Files { name: String },
+    /// Receive a line with all the files in JSON, and then an archive with the ones that changed
+    Update {
+        name: String,
+        /// The bytes of the archive
+        #[arg(long)]
+        size: u64,
+    },
+    /// Run a command until it ends or the standard input does
+    Run {
+        name: String,
+        command: String,
+        /// Where to run it, inside of the project
+        #[arg(long, default_value = "")]
+        folder: String,
+    },
+    /// Install the app that is in this folder of the project, and open it
+    Open {
+        name: String,
+        products: String,
+        #[arg(long)]
+        udid: String,
+    },
+    /// Print the environment variables
+    Environment,
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -193,6 +228,7 @@ fn main() -> Result<()> {
             println!("{name}");
             Ok(())
         }
+        Command::Project(command) => project(command),
         Command::Rotate { to, udid } => {
             touch::rotate(&simctl::find(udid.as_deref())?.udid, to.into())
         }
@@ -215,6 +251,36 @@ fn main() -> Result<()> {
             let events = touch::swipe(point(x1, y1)?, point(x2, y2)?, steps);
             gesture(target, &events, interval)
         }
+    }
+}
+
+fn project(command: ProjectCommand) -> Result<()> {
+    match command {
+        ProjectCommand::Files { name } => {
+            let files = Project::new(&name)?.files();
+            println!("{}", serde_json::to_string(&files)?);
+            Ok(())
+        }
+        ProjectCommand::Update { name, size } => {
+            Project::new(&name)?.update(&mut io::stdin().lock(), size)
+        }
+        ProjectCommand::Run {
+            name,
+            command,
+            folder,
+        } => {
+            let status = Project::new(&name)?.run(&folder, &command, io::stdin())?;
+            process::exit(status.code().unwrap_or(1));
+        }
+        ProjectCommand::Open {
+            name,
+            products,
+            udid,
+        } => {
+            println!("{}", Project::new(&name)?.open(&products, &udid)?);
+            Ok(())
+        }
+        ProjectCommand::Environment => project::print_environment(),
     }
 }
 

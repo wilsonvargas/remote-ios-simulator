@@ -720,7 +720,7 @@ impl Remote {
 }
 
 /// Reads the agent's list, and ignores what the login shell may print before it.
-fn parse_devices(output: &str) -> Result<Vec<Device>> {
+pub fn parse_devices(output: &str) -> Result<Vec<Device>> {
     let json = output
         .lines()
         .rfind(|line| line.starts_with('['))

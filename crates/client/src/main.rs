@@ -11,6 +11,7 @@ mod discovery;
 mod finger;
 mod installer;
 mod keyboard;
+mod project;
 mod remote;
 mod settings;
 mod ssh;
@@ -27,7 +28,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow};
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use eframe::egui;
 
 use remote::{Options, Remote};
@@ -35,7 +36,7 @@ use settings::Settings;
 
 /// Show and control the iOS Simulators of a Mac.
 #[derive(Parser)]
-#[command(version)]
+#[command(version, args_conflicts_with_subcommands = true)]
 struct Cli {
     /// The Mac to connect to, as `host`, `user@host` or `user@host:port`
     host: Option<String>,
@@ -49,11 +50,19 @@ struct Cli {
     #[arg(long)]
     screenshots: Option<PathBuf>,
     /// Keep the settings and the trusted Macs in this folder, to try the app without changing yours
-    #[arg(long, hide = true)]
+    #[arg(long, hide = true, global = true)]
     data: Option<PathBuf>,
     /// Do not open a window, and let another program show the simulators
     #[arg(long, hide = true)]
     bridge: bool,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Build a project of this computer on the Mac, and open it in a simulator
+    Run(project::Args),
 }
 
 fn main() -> Result<()> {
@@ -91,7 +100,10 @@ fn main() -> Result<()> {
     let settings = cli
         .data
         .or_else(|| dirs::config_dir().map(|folder| folder.join("rsim")));
-    let settings = Settings::load(settings.map(|folder| folder.join("settings.json")));
+    let mut settings = Settings::load(settings.map(|folder| folder.join("settings.json")));
+    if let Some(Command::Run(args)) = cli.command {
+        return runtime.block_on(project::run(args, options, &mut settings));
+    }
 
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))?;
     let icon = Arc::new(icon);
@@ -134,5 +146,15 @@ fn use_terminal() {
         const PARENT: u32 = u32::MAX;
         // SAFETY: it has no requirements, and fails harmlessly without a terminal.
         unsafe { AttachConsole(PARENT) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    #[test]
+    fn cli_definition_is_valid() {
+        super::Cli::command().debug_assert();
     }
 }
