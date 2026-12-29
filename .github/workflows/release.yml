@@ -32,8 +32,40 @@ jobs:
           path: LICENSES-DEPENDENCIES.md
           if-no-files-found: error
 
-  build:
+  agent:
     needs: licenses
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      PACKAGE: rsim-agent-macos
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable --no-self-update
+      - uses: actions/download-artifact@v8
+        with:
+          name: licenses
+      - name: Build for Apple silicon and Intel
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo build --release --locked -p rsim-agent \
+            --target aarch64-apple-darwin --target x86_64-apple-darwin
+      - name: Package
+        run: |
+          mkdir "$PACKAGE"
+          cp LICENSE THIRD-PARTY-NOTICES.md LICENSES-DEPENDENCIES.md "$PACKAGE"
+          lipo -create -output "$PACKAGE/rsim-agent" \
+            target/aarch64-apple-darwin/release/rsim-agent \
+            target/x86_64-apple-darwin/release/rsim-agent
+          "$PACKAGE/rsim-agent" --version
+          tar -czf "$PACKAGE.tar.gz" "$PACKAGE"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rsim-agent-macos
+          path: rsim-agent-macos.tar.gz
+          if-no-files-found: error
+
+  client:
+    needs: [licenses, agent]
     strategy:
       matrix:
         include:
@@ -42,8 +74,6 @@ jobs:
           # The oldest one available, because the binary needs its glibc or a newer one.
           - os: ubuntu-22.04
             package: rsim-linux-x64
-          - os: macos-latest
-            package: rsim-agent-macos
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -54,23 +84,18 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: licenses
-      - run: mkdir "$PACKAGE" && cp LICENSE THIRD-PARTY-NOTICES.md LICENSES-DEPENDENCIES.md "$PACKAGE"
+      - uses: actions/download-artifact@v8
+        with:
+          name: rsim-agent-macos
+      - run: cargo build --release --locked -p rsim
 
-      - name: Build the client
-        if: runner.os != 'macOS'
-        run: cargo build --release --locked -p rsim
-
-      - name: Build the agent for Apple silicon and Intel
-        if: runner.os == 'macOS'
+      # The app installs the agent on the Mac, and looks for it by this name in its own folder.
+      - name: Gather what both packages have
         run: |
-          rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          cargo build --release --locked -p rsim-agent \
-            --target aarch64-apple-darwin --target x86_64-apple-darwin
-          lipo -create -output "$PACKAGE/rsim-agent" \
-            target/aarch64-apple-darwin/release/rsim-agent \
-            target/x86_64-apple-darwin/release/rsim-agent
-          "$PACKAGE/rsim-agent" --version
-          tar -czf "$PACKAGE.tar.gz" "$PACKAGE"
+          mkdir "$PACKAGE"
+          cp LICENSE THIRD-PARTY-NOTICES.md LICENSES-DEPENDENCIES.md "$PACKAGE"
+          tar -xzf rsim-agent-macos.tar.gz
+          cp rsim-agent-macos/rsim-agent "$PACKAGE/rsim-agent-macos"
 
       - name: Package for Linux
         if: runner.os == 'Linux'
@@ -96,7 +121,7 @@ jobs:
 
   draft:
     if: github.ref_type == 'tag'
-    needs: build
+    needs: [agent, client]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

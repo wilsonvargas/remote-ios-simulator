@@ -1,10 +1,10 @@
 //! One SSH connection to the Mac, which every command shares.
 
-use std::{fmt, path::PathBuf, sync::Arc, time::Duration};
+use std::{convert::Infallible, fmt, path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, anyhow, bail};
 use russh::{
-    ChannelMsg, MethodKind,
+    ChannelMsg, ChannelReadHalf, MethodKind,
     client::{self, AuthResult, Handle, KeyboardInteractiveAuthResponse, Msg},
     keys::{
         self, HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate,
@@ -54,7 +54,7 @@ impl fmt::Display for Refused {
 
 impl std::error::Error for Refused {}
 
-fn refused(text: impl Into<String>) -> anyhow::Error {
+pub fn refused(text: impl Into<String>) -> anyhow::Error {
     Refused(text.into()).into()
 }
 
@@ -157,21 +157,43 @@ impl Ssh {
 
     /// Runs a command to completion and returns its standard output.
     pub async fn run(&self, command: &str) -> Result<String> {
-        let mut channel = self.start(command).await?;
-        let (mut output, mut errors, mut status) = (Vec::new(), Vec::new(), None);
-        while let Some(message) = channel.wait().await {
-            match message {
-                ChannelMsg::Data { data } => output.extend_from_slice(&data),
-                ChannelMsg::ExtendedData { data, .. } => errors.extend_from_slice(&data),
-                ChannelMsg::ExitStatus { exit_status } => status = Some(exit_status),
-                _ => {}
+        let (mut read, _write) = self.start(command).await?.split();
+        finish(&mut read).await
+    }
+
+    /// Like `run`, but the command also receives `input`.
+    pub async fn run_with_input(&self, command: &str, input: Vec<u8>) -> Result<String> {
+        let (mut read, write) = self.start(command).await?.split();
+        let sending = async {
+            // If it fails, the way the command ends says why.
+            if write.data_bytes(input).await.is_ok() {
+                let _ = write.eof().await;
             }
+            std::future::pending::<Infallible>().await
+        };
+        // The command may end without reading everything, and then sending would never finish.
+        tokio::select! {
+            result = finish(&mut read) => result,
+            never = sending => match never {},
         }
-        match status {
-            Some(0) => Ok(String::from_utf8_lossy(&output).into_owned()),
-            Some(status) => Err(failure(status, &String::from_utf8_lossy(&errors))),
-            None => bail!("the connection was lost"),
+    }
+}
+
+/// Waits until a command ends and returns its standard output.
+async fn finish(channel: &mut ChannelReadHalf) -> Result<String> {
+    let (mut output, mut errors, mut status) = (Vec::new(), Vec::new(), None);
+    while let Some(message) = channel.wait().await {
+        match message {
+            ChannelMsg::Data { data } => output.extend_from_slice(&data),
+            ChannelMsg::ExtendedData { data, .. } => errors.extend_from_slice(&data),
+            ChannelMsg::ExitStatus { exit_status } => status = Some(exit_status),
+            _ => {}
         }
+    }
+    match status {
+        Some(0) => Ok(String::from_utf8_lossy(&output).into_owned()),
+        Some(status) => Err(failure(status, &String::from_utf8_lossy(&errors))),
+        None => bail!("the connection was lost"),
     }
 }
 

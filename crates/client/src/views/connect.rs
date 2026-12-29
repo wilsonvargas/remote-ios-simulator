@@ -140,12 +140,18 @@ pub fn show(ui: &mut Ui, form: &mut Form, remote: &Remote, settings: &Settings) 
 }
 
 fn sign_in(ui: &mut Ui, form: &mut Form, link: &Link) -> Option<Action> {
-    let connecting = matches!(link, Link::Connecting { .. });
+    let progress = match link {
+        Link::Connecting {
+            installing: true, ..
+        } => Some("Installing the agent on the Mac…"),
+        Link::Connecting { .. } => Some("Connecting…"),
+        _ => None,
+    };
     let mut submit = false;
     theme::card(ui)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.add_enabled_ui(!connecting, |ui| {
+            ui.add_enabled_ui(progress.is_none(), |ui| {
                 let focus = form.focus.take();
                 let mut field = |ui: &mut Ui, field, label: &str, text: &mut String, hint: &str| {
                     let label = ui.label(label);
@@ -179,11 +185,11 @@ fn sign_in(ui: &mut Ui, form: &mut Form, link: &Link) -> Option<Action> {
                 );
             });
             let size = vec2(ui.available_width(), 38.0);
-            if connecting {
+            if let Some(progress) = progress {
                 let mut cancel = false;
                 ui.horizontal(|ui| {
                     theme::spinner(ui);
-                    ui.label("Connecting…");
+                    ui.label(progress);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         cancel = ui.button("Cancel").clicked();
                     });
@@ -364,6 +370,7 @@ mod tests {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let options = crate::remote::Options {
             agent: String::new(),
+            bundled_agent: None,
             max_height: 1,
             screenshots: "".into(),
             known_hosts: "".into(),

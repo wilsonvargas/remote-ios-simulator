@@ -6,6 +6,7 @@
 mod app;
 mod discovery;
 mod finger;
+mod installer;
 mod remote;
 mod settings;
 mod ssh;
@@ -29,9 +30,9 @@ use settings::Settings;
 struct Cli {
     /// The Mac to connect to, as `host`, `user@host` or `user@host:port`
     host: Option<String>,
-    /// Where the agent is on the Mac, relative to the home folder
-    #[arg(long, default_value = "RemoteSimulator/target/release/rsim-agent")]
-    agent: String,
+    /// Use the agent that is here on the Mac, relative to the home folder, instead of installing it
+    #[arg(long)]
+    agent: Option<String>,
     /// Shrink the video to this many pixels. Screenshots always have the native resolution
     #[arg(long, default_value_t = 1600)]
     max_height: u32,
@@ -48,8 +49,13 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     let home = dirs::home_dir().context("this user has no home folder")?;
     let pictures = || dirs::picture_dir().unwrap_or_else(|| home.clone());
+    let (agent, bundled_agent) = match cli.agent {
+        Some(agent) => (agent, None),
+        None => (installer::agent_path(), Some(installer::bundled_agent()?)),
+    };
     let options = Options {
-        agent: cli.agent,
+        agent,
+        bundled_agent,
         max_height: cli.max_height,
         screenshots: cli
             .screenshots

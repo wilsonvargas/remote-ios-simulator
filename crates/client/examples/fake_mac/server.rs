@@ -37,8 +37,17 @@ const DEVICES: [(&str, &str); 5] = [
     ("Apple Watch Series 12", "watchOS 13.0"),
 ];
 
+/// An agent with this content does not work when it is installed.
+pub const BROKEN: &[u8] = b"broken";
+
 #[derive(Default)]
 struct Mac {
+    /// What `uname` prints, when it is not a Mac.
+    system: Option<String>,
+    disk_full: bool,
+    /// The agents that were installed, by their path.
+    agents: HashMap<String, Vec<u8>>,
+    installs: usize,
     booted: HashSet<String>,
     home_presses: usize,
     clients: Vec<Handle>,
@@ -101,6 +110,22 @@ impl FakeMac {
                     .await;
             });
         }
+    }
+
+    pub fn set_system(&self, name: &str) {
+        self.mac.lock().unwrap().system = Some(name.to_owned());
+    }
+
+    pub fn fill_disk(&self) {
+        self.mac.lock().unwrap().disk_full = true;
+    }
+
+    pub fn installed(&self, path: &str) -> Option<Vec<u8>> {
+        self.mac.lock().unwrap().agents.get(path).cloned()
+    }
+
+    pub fn installs(&self) -> usize {
+        self.mac.lock().unwrap().installs
     }
 
     pub fn is_booted(&self, udid: &str) -> bool {
@@ -221,6 +246,12 @@ impl Output {
             .is_ok()
     }
 
+    fn write_error(&self, data: Vec<u8>) {
+        const STDERR: u32 = 1;
+        let sent = self.handle.extended_data(self.channel, STDERR, data);
+        let _ = self.runtime.block_on(sent);
+    }
+
     fn send(&self, message: &AgentMessage) -> bool {
         let mut bytes = Vec::new();
         message.write_to(&mut bytes).unwrap();
@@ -238,9 +269,17 @@ impl Output {
 
 /// Does what the agent does with a command, and returns its exit status.
 fn run(command: &str, mac: &SharedMac, input: mpsc::Receiver<Vec<u8>>, output: &Output) -> u32 {
-    let Some((_, arguments)) = command.split_once("agent' ") else {
+    if let Some(script) = command.strip_prefix("/bin/sh -c ") {
+        return run_script(script, mac, input, output);
+    }
+    let Some((agent, arguments)) = command.split_once("' ") else {
         return 127;
     };
+    let agent = agent.trim_start_matches('\'');
+    let installed = mac.lock().unwrap().agents.contains_key(agent);
+    if !installed && !agent.ends_with("agent") {
+        return 127;
+    }
     let arguments: Vec<_> = arguments
         .split(' ')
         .map(|argument| argument.trim_matches('\''))
@@ -259,6 +298,45 @@ fn run(command: &str, mac: &SharedMac, input: mpsc::Receiver<Vec<u8>>, output: &
             mac.lock().unwrap().booted.remove(udid);
         }
         ["stream", "--udid", udid, "--max-height", _] => stream(udid, mac, input, output),
+        _ => return 2,
+    }
+    0
+}
+
+/// Does what the scripts that check and install the agent do.
+fn run_script(
+    script: &str,
+    mac: &SharedMac,
+    input: mpsc::Receiver<Vec<u8>>,
+    output: &Output,
+) -> u32 {
+    let (text, arguments) = script.rsplit_once("' sh '").unwrap();
+    let arguments: Vec<_> = arguments.trim_end_matches('\'').split("' '").collect();
+    match arguments[..] {
+        [path] => {
+            assert!(text.contains("--version"));
+            let mac = mac.lock().unwrap();
+            let mut answer = String::from("Text from a login shell\n");
+            answer += mac.system.as_deref().unwrap_or("Darwin");
+            if mac.agents.get(path).is_some_and(|agent| agent != BROKEN) {
+                answer += concat!("\nrsim-agent ", env!("CARGO_PKG_VERSION"));
+            }
+            drop(mac);
+            output.write((answer + "\n").into_bytes());
+        }
+        [path, size] => {
+            if mac.lock().unwrap().disk_full {
+                output.write_error(b"cat: stdout: No space left on device\n".to_vec());
+                return 1;
+            }
+            let program: Vec<u8> = input.iter().flatten().collect();
+            if program.len().to_string() != size {
+                return 1;
+            }
+            let mut mac = mac.lock().unwrap();
+            mac.agents.insert(path.to_owned(), program);
+            mac.installs += 1;
+        }
         _ => return 2,
     }
     0

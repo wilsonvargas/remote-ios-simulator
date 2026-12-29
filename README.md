@@ -6,8 +6,8 @@ El simulador y la compilación corren en la Mac, que debe tener Xcode. El client
 pantalla, envía los toques y guarda las capturas. Todo viaja por SSH, así que el agente no abre
 ningún puerto en la Mac.
 
-> **Estado: prototipo.** Todavía hay que compilarlo a mano en ambos equipos. La meta es publicar
-> binarios listos para usar, sin que nadie tenga que instalar Rust.
+> **Estado: prototipo.** Todavía no hay una versión publicada, así que por ahora hay que compilarlo.
+> Los paquetes publicados no necesitarán Rust en ningún equipo.
 
 ## Estructura
 
@@ -19,23 +19,13 @@ ningún puerto en la Mac.
 
 ## Uso
 
-En la Mac necesitas Xcode completo, **Sesión remota** activada en Ajustes del Sistema → General →
-Compartir y, por ahora, [Rust](https://rustup.rs) para compilar el agente:
-
-```sh
-cd ~/RemoteSimulator
-cargo build --release -p rsim-agent
-```
-
-En Windows o Linux:
-
-```sh
-cargo run --release -p rsim
-```
+En la Mac necesitas Xcode completo y **Sesión remota** activada en Ajustes del Sistema → General →
+Compartir. En Windows o Linux, descomprime el paquete y abre `rsim`:
 
 1. Escribe la IP de la Mac o pulsa **Search** para buscarla en tu red.
 2. Entra con tu usuario y contraseña de la Mac. Si dejas la contraseña vacía, usa tus claves SSH.
-3. Enciende un simulador de la lista. Se abre en su propia ventana, y puedes tener varios a la vez.
+3. La primera vez, la app copia el agente a la Mac. No tienes que instalar nada en ella.
+4. Enciende un simulador de la lista. Se abre en su propia ventana, y puedes tener varios a la vez.
 
 Al cerrar la ventana de un simulador, se apaga. Al cerrar la lista o desconectarte, se apagan todos los
 que tengas abiertos.
@@ -46,18 +36,20 @@ que tengas abiertos.
 | Inicio | Casa | Ctrl+Mayús+H |
 | Captura en resolución nativa | Cámara | Ctrl+S |
 
-Las capturas se guardan en `Imágenes/RemoteSimulator`. Si el agente está en otra carpeta de la Mac,
-indícala con `--agent`. `rsim --help` muestra las demás opciones.
+Las capturas se guardan en `Imágenes/RemoteSimulator`. `rsim --help` muestra las opciones.
 
 ## Diagnóstico desde la Mac
 
+Con el agente que instaló la app, o con el del paquete `rsim-agent-macos`:
+
 ```sh
-./target/release/rsim-agent list            # simuladores; * indica los encendidos
-./target/release/rsim-agent doctor          # versiones y transporte de toques que se usará
-./target/release/rsim-agent swipe 0.8 0.5 0.2 0.5
-./target/release/rsim-agent tap 0.5 0.5
-./target/release/rsim-agent home
-./target/release/rsim-agent screenshot pantalla.png
+cd ~/Library/Application\ Support/RemoteSimulator
+./rsim-agent-0.2.0 list            # simuladores; * indica los encendidos
+./rsim-agent-0.2.0 doctor          # versiones y transporte de toques que se usará
+./rsim-agent-0.2.0 swipe 0.8 0.5 0.2 0.5
+./rsim-agent-0.2.0 tap 0.5 0.5
+./rsim-agent-0.2.0 home
+./rsim-agent-0.2.0 screenshot ~/pantalla.png
 ```
 
 Las coordenadas son fracciones de la pantalla: `0 0` es la esquina superior izquierda y `1 1` la
@@ -69,6 +61,12 @@ inferior derecha.
 pide que confirmes la identidad de la Mac y la guarda en `~/.ssh/known_hosts`, igual que `ssh`. La
 contraseña solo está en memoria mientras la app está abierta; nunca se guarda. La búsqueda prueba el
 puerto SSH de las direcciones cercanas, y solo se hace al pulsar el botón.
+
+**Agente.** Los paquetes de Windows y Linux incluyen `rsim-agent-macos`, el agente para Apple silicon
+e Intel. Al conectar, la app comprueba si su misma versión ya está en la Mac y, si falta, la copia por
+la conexión SSH a `~/Library/Application Support/RemoteSimulator`. Cada versión tiene su propio
+archivo, así que equipos con versiones distintas pueden usar la misma Mac. Para desinstalarlo, borra
+esa carpeta.
 
 **Pantalla.** El agente lee la superficie en la que dibuja el simulador directamente de
 CoreSimulator, sin pedir el permiso de Grabación de pantalla, y la codifica en H.264 por hardware.
@@ -94,6 +92,14 @@ basan en el trabajo de [idb](https://github.com/facebook/idb); consulta
 - Compilar e instalar apps sigue siendo un paso aparte.
 
 ## Desarrollo
+
+Para probar cambios en el agente, compílalo en la Mac con [Rust](https://rustup.rs) y dile a la app
+dónde está. Con `--agent`, la app usa ese archivo y no instala nada:
+
+```sh
+cargo build --release -p rsim-agent                                             # en la Mac
+cargo run --release -p rsim -- --agent RemoteSimulator/target/release/rsim-agent  # en Windows o Linux
+```
 
 Los tests corren en cualquier sistema. Desde Windows o Linux, el código de macOS se puede revisar,
 pero no enlazar ni ejecutar. `DOCS_RS=1` evita que una dependencia intente compilar Objective-C:

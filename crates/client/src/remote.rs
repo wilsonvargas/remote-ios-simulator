@@ -15,6 +15,7 @@ use tokio::{runtime::Handle, task::JoinHandle, time::sleep};
 
 use crate::{
     discovery::{self, Host},
+    installer,
     ssh::{HostKeyQuestion, Login, Refused, Ssh, quote},
     stream::{self, Notice, Stream},
 };
@@ -26,7 +27,10 @@ const MAX_RETRY_DELAY: Duration = Duration::from_secs(5);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub struct Options {
+    /// Where the agent is on the Mac.
     pub agent: String,
+    /// The file to install there when it is missing. `None` if the user takes care of it.
+    pub bundled_agent: Option<PathBuf>,
     pub max_height: u32,
     pub screenshots: PathBuf,
     pub known_hosts: PathBuf,
@@ -39,6 +43,8 @@ pub enum Link {
     Connecting {
         login: Login,
         question: Option<HostKeyQuestion>,
+        /// Whether it is copying the agent to the Mac.
+        installing: bool,
         /// Whether it is recovering a connection that was lost.
         again: bool,
     },
@@ -82,6 +88,7 @@ pub struct Scan {
 
 enum Event {
     Question(HostKeyQuestion),
+    Installing,
     Connected(Result<Ssh>),
     Lost,
     Devices(Result<Vec<Device>>),
@@ -213,12 +220,22 @@ impl Remote {
         self.forget_tasks();
         let (target, courier) = (login.clone(), self.courier.clone());
         let known_hosts = self.options.known_hosts.clone();
+        let agent = self.options.agent.clone();
+        let bundled = self.options.bundled_agent.clone();
         self.connecting = Some(self.runtime.spawn(async move {
             let mut delay = Duration::from_millis(500);
             loop {
                 let asker = courier.clone();
                 let ask = Box::new(move |question| asker.send(Event::Question(question)));
-                let result = Ssh::connect(&target, known_hosts.clone(), ask).await;
+                let result = async {
+                    let ssh = Ssh::connect(&target, known_hosts.clone(), ask).await?;
+                    if let Some(bundled) = &bundled {
+                        let installing = || courier.send(Event::Installing);
+                        installer::ensure(&ssh, &agent, bundled, installing).await?;
+                    }
+                    anyhow::Ok(ssh)
+                }
+                .await;
                 match &result {
                     Err(error) if again && !error.is::<Refused>() => {}
                     _ => return courier.send(Event::Connected(result)),
@@ -230,6 +247,7 @@ impl Remote {
         self.link = Link::Connecting {
             login,
             question: None,
+            installing: false,
             again,
         };
     }
@@ -450,6 +468,11 @@ impl Remote {
                     *question = Some(new);
                 }
             }
+            Event::Installing => {
+                if let Link::Connecting { installing, .. } = &mut self.link {
+                    *installing = true;
+                }
+            }
             Event::Connected(Ok(ssh)) => self.go_online(ssh),
             Event::Connected(Err(error)) => self.go_offline(Some(format!("{error:#}"))),
             Event::Lost if self.is_leaving() => self.disconnect(),
@@ -622,6 +645,7 @@ mod tests {
             let mac = runtime.block_on(FakeMac::start(0, 1)).unwrap();
             let options = Options {
                 agent: "rsim agent".into(),
+                bundled_agent: None,
                 max_height: 1600,
                 screenshots: folder.join("shots"),
                 known_hosts: folder.join("known_hosts"),
@@ -675,6 +699,24 @@ mod tests {
             self.until("the question", has_question);
             self.remote.answer(true);
             self.until("the list", |remote| remote.devices.is_some());
+        }
+
+        /// Makes the app install this program as the agent.
+        fn bundle(&mut self, program: &[u8]) {
+            let file = self.folder.join("bundled");
+            fs::create_dir_all(&self.folder).unwrap();
+            fs::write(&file, program).unwrap();
+            self.remote.options.agent = installer::agent_path();
+            self.remote.options.bundled_agent = Some(file);
+        }
+
+        #[track_caller]
+        fn fail_to_connect(&mut self) -> String {
+            self.remote.connect(self.login("mac"));
+            self.until("the question", has_question);
+            self.remote.answer(true);
+            self.until("the error", |remote| error(remote).is_some());
+            error(&self.remote).unwrap().to_owned()
         }
 
         #[track_caller]
@@ -770,11 +812,50 @@ mod tests {
     fn a_missing_agent_is_explained() {
         let mut test = Test::new("agent");
         test.remote.options.agent = "nothing here".into();
+        assert!(test.fail_to_connect().contains("not installed"));
+    }
+
+    #[test]
+    fn the_agent_is_installed_only_when_it_is_missing() {
+        let mut test = Test::new("install");
+        // Larger than what the connection accepts at once.
+        let program: Vec<u8> = (0..5_000_000_u32).map(|n| (n % 251) as u8).collect();
+        test.bundle(&program);
+        test.connect();
+        let path = installer::agent_path();
+        assert!(test.mac.installed(&path).unwrap() == program);
+        let udid = test.open(0);
+        test.remote.shut_down(udid);
+        test.remote.disconnect();
+
+        // It is not needed again, not even the file.
+        fs::remove_file(test.folder.join("bundled")).unwrap();
         test.remote.connect(test.login("mac"));
-        test.until("the question", has_question);
-        test.remote.answer(true);
-        test.until("the error", |remote| error(remote).is_some());
-        assert!(error(&test.remote).unwrap().contains("not installed"));
+        test.until("the list", |remote| remote.devices.is_some());
+        assert_eq!(test.mac.installs(), 1);
+    }
+
+    #[test]
+    fn an_agent_that_cannot_be_installed_is_explained() {
+        let mut test = Test::new("no-bundle");
+        test.bundle(b"");
+        fs::remove_file(test.folder.join("bundled")).unwrap();
+        assert!(test.fail_to_connect().contains("Download the app again"));
+
+        let mut test = Test::new("broken");
+        test.bundle(fake_mac::BROKEN);
+        assert!(test.fail_to_connect().contains("does not work"));
+
+        let mut test = Test::new("not-a-mac");
+        test.bundle(b"agent");
+        test.mac.set_system("Linux");
+        assert!(test.fail_to_connect().contains("not a Mac"));
+        assert_eq!(test.mac.installs(), 0);
+
+        let mut test = Test::new("full");
+        test.bundle(&[0; 5_000_000]);
+        test.mac.fill_disk();
+        assert!(test.fail_to_connect().contains("No space left"));
     }
 
     #[test]
