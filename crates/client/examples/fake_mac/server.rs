@@ -50,6 +50,8 @@ struct Mac {
     installs: usize,
     booted: HashSet<String>,
     home_presses: usize,
+    /// The keys that went down or up.
+    keys: Vec<(u8, bool)>,
     clients: Vec<Handle>,
 }
 
@@ -139,6 +141,10 @@ impl FakeMac {
         } else {
             mac.booted.remove(udid);
         }
+    }
+
+    pub fn keys(&self) -> Vec<(u8, bool)> {
+        self.mac.lock().unwrap().keys.clone()
     }
 
     pub fn home_presses(&self) -> usize {
@@ -433,6 +439,9 @@ fn read_input(
         match message {
             ClientMessage::Touch { phase, at } => {
                 screen.lock().unwrap().finger = (phase != TouchPhase::Ended).then_some(at);
+            }
+            ClientMessage::Key { usage, pressed } => {
+                mac.lock().unwrap().keys.push((usage, pressed));
             }
             ClientMessage::Home => {
                 screen.lock().unwrap().home_presses += 1;

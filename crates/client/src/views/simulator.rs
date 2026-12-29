@@ -10,6 +10,7 @@ use rsim_protocol::{Device, wire::ClientMessage};
 use super::Action;
 use crate::{
     finger::Finger,
+    keyboard::{self, Keyboard},
     remote::{Link, Phase, Remote, Simulator},
     stream::Notice,
     theme::{self, Icon},
@@ -30,6 +31,7 @@ pub struct View {
     /// The size to open the window with.
     pub size: Vec2,
     finger: Finger,
+    keyboard: Keyboard,
     screen: Option<TextureHandle>,
     toast: Option<Toast>,
 }
@@ -131,6 +133,7 @@ impl View {
         Self {
             size: window_size(if tablet { 0.75 } else { 0.46 }, monitor),
             finger: Finger::default(),
+            keyboard: Keyboard::default(),
             screen: None,
             toast: None,
         }
@@ -159,7 +162,7 @@ impl View {
         }
     }
 
-    /// Draws the device and sends the touches on its screen.
+    /// Draws the device and sends it the touches on its screen and the keys.
     fn device(&mut self, ui: &mut Ui, remote: &Remote, udid: &str, usable: bool) {
         let Some(screen) = &self.screen else { return };
         let size = screen.resolution_vec2();
@@ -184,6 +187,15 @@ impl View {
         let events = ui.input(|input| input.events.clone());
         for touch in self.finger.touches(&events, place, covered) {
             remote.send(udid, touch);
+        }
+        let keys = if usable {
+            let events = keyboard::take_events(ui, Id::unique("keyboard"), place);
+            self.keyboard.keys(&events)
+        } else {
+            self.keyboard.release()
+        };
+        for key in keys {
+            remote.send(udid, key);
         }
     }
 }

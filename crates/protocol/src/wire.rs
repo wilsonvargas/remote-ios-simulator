@@ -12,7 +12,7 @@ use crate::{Device, Point, TouchPhase};
 
 /// Changes whenever the messages stop being compatible. Its first byte appears only once, which
 /// [`skip_to_magic`] relies on.
-pub const MAGIC: &[u8] = b"RSIM-2\n";
+pub const MAGIC: &[u8] = b"RSIM-3\n";
 
 /// How much a login shell may print before the agent starts.
 const MAX_PREAMBLE: u64 = 64 * 1024;
@@ -35,6 +35,12 @@ pub enum ClientMessage {
     Touch {
         phase: TouchPhase,
         at: Point,
+    },
+    /// A key of a keyboard connected to the simulator.
+    Key {
+        /// Its number in the keyboard page of the USB HID usage tables.
+        usage: u8,
+        pressed: bool,
     },
     /// Press and release the home button.
     Home,
@@ -199,7 +205,7 @@ mod tests {
 
     #[test]
     fn magic_is_found_after_shell_output() {
-        let mut stream = b"Welcome! RSIM RSRSIM-2\nrest".as_slice();
+        let mut stream = b"Welcome! RSIM RSRSIM-3\nrest".as_slice();
         skip_to_magic(&mut stream).unwrap();
         assert_eq!(stream, b"rest");
         assert!(skip_to_magic(&mut b"command not found".as_slice()).is_err());

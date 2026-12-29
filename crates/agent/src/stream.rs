@@ -1,6 +1,7 @@
 //! Serves one client over standard input and output, normally through SSH.
 
 use std::{
+    collections::BTreeSet,
     env, fs,
     io::{self, Write},
     process,
@@ -104,13 +105,14 @@ fn stream(udid: Option<&str>, max_height: usize, output: &Output) -> Result<()> 
 
 /// Handles the client's messages until it disconnects.
 fn serve_input(udid: &str, output: &Output) {
-    let mut touches = Touches {
+    let mut input = Input {
         udid,
         transport: None,
         finger: None,
+        keys: BTreeSet::new(),
     };
     // Connecting takes a while, so it is done before the first touch.
-    if let Err(error) = touches.connect() {
+    if let Err(error) = input.connect() {
         output.warn(&error);
     }
 
@@ -118,12 +120,17 @@ fn serve_input(udid: &str, output: &Output) {
     loop {
         match ClientMessage::read_from(&mut stdin) {
             Ok(Some(ClientMessage::Touch { phase, at })) => {
-                if let Err(error) = touches.send(phase, at) {
+                if let Err(error) = input.send(phase, at) {
+                    output.warn(&error);
+                }
+            }
+            Ok(Some(ClientMessage::Key { usage, pressed })) => {
+                if let Err(error) = input.send_key(usage, pressed) {
                     output.warn(&error);
                 }
             }
             Ok(Some(ClientMessage::Home)) => {
-                if let Err(error) = touches.press_home() {
+                if let Err(error) = input.press_home() {
                     output.warn(&error);
                 }
             }
@@ -141,17 +148,19 @@ fn serve_input(udid: &str, output: &Output) {
             }
         }
     }
-    touches.lift();
+    input.release();
 }
 
-struct Touches<'a> {
+struct Input<'a> {
     udid: &'a str,
     transport: Option<Box<dyn Transport>>,
     /// Where the finger is, while it is down.
     finger: Option<Point>,
+    /// The keys that are down.
+    keys: BTreeSet<u8>,
 }
 
-impl Touches<'_> {
+impl Input<'_> {
     fn connect(&mut self) -> Result<&mut dyn Transport> {
         let transport = match self.transport.take() {
             Some(transport) => transport,
@@ -176,6 +185,21 @@ impl Touches<'_> {
         result
     }
 
+    fn send_key(&mut self, usage: u8, pressed: bool) -> Result<()> {
+        if pressed {
+            self.keys.insert(usage);
+        } else {
+            self.keys.remove(&usage);
+        }
+        let result = self
+            .connect()
+            .and_then(|transport| transport.send_key(usage, pressed));
+        if result.is_err() {
+            self.transport = None;
+        }
+        result
+    }
+
     fn press_home(&mut self) -> Result<()> {
         let result = self.connect().and_then(|transport| transport.press_home());
         if result.is_err() {
@@ -184,12 +208,18 @@ impl Touches<'_> {
         result
     }
 
-    /// Releases the finger if the client left it down.
-    fn lift(&mut self) {
-        if let Some(at) = self.finger
-            && self.send(TouchPhase::Ended, at).is_ok()
-            && let Some(transport) = &mut self.transport
-        {
+    /// Releases the finger and the keys that the client left down.
+    fn release(&mut self) {
+        if self.finger.is_none() && self.keys.is_empty() {
+            return;
+        }
+        if let Some(at) = self.finger {
+            let _ = self.send(TouchPhase::Ended, at);
+        }
+        for usage in std::mem::take(&mut self.keys) {
+            let _ = self.send_key(usage, false);
+        }
+        if let Some(transport) = &mut self.transport {
             let _ = transport.flush();
         }
     }

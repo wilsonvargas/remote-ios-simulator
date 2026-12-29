@@ -1,4 +1,4 @@
-//! Touch injection.
+//! Touch and keyboard injection.
 //!
 //! Apple offers no public API for this, so there are two private routes into the simulator:
 //!
@@ -40,6 +40,8 @@ pub trait Transport {
     fn send(&mut self, event: TouchEvent) -> Result<()>;
     /// Presses and releases the home button, which also works on devices that do not have one.
     fn press_home(&mut self) -> Result<()>;
+    /// Presses or releases a key, by its number in the keyboard page of the USB HID usage tables.
+    fn send_key(&mut self, usage: u8, pressed: bool) -> Result<()>;
     /// Waits until everything sent has been delivered, reporting any failure.
     fn flush(&mut self) -> Result<()>;
 }
@@ -190,6 +192,10 @@ mod tests {
         }
 
         fn press_home(&mut self) -> Result<()> {
+            Ok(())
+        }
+
+        fn send_key(&mut self, _: u8, _: bool) -> Result<()> {
             Ok(())
         }
 

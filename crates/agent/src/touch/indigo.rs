@@ -59,6 +59,8 @@ struct CGSize {
 type MouseMessageFn =
     unsafe extern "C" fn(*mut CGPoint, *mut CGPoint, u32, usize, CGSize, u32) -> *mut u8;
 type ButtonMessageFn = unsafe extern "C" fn(i32, i32, i32) -> *mut u8;
+/// Takes the number of the key and the direction.
+type KeyMessageFn = unsafe extern "C" fn(i32, i32) -> *mut u8;
 type Completion = Block<dyn Fn(*mut AnyObject)>;
 type SendFn = unsafe extern "C-unwind" fn(
     *const AnyObject,
@@ -90,6 +92,7 @@ pub struct Indigo {
     queue: Retained<AnyObject>,
     mouse_message: MouseMessageFn,
     button_message: ButtonMessageFn,
+    key_message: KeyMessageFn,
     ack_sender: mpsc::Sender<Option<String>>,
     acks: mpsc::Receiver<Option<String>>,
     pending: u32,
@@ -100,11 +103,13 @@ impl Indigo {
         let kit = simulator::load_simulator_kit()?;
         let mouse_symbol = kit.symbol(c"IndigoHIDMessageForMouseNSEvent")?;
         let button_symbol = kit.symbol(c"IndigoHIDMessageForButton")?;
+        let key_symbol = kit.symbol(c"IndigoHIDMessageForKeyboardArbitrary")?;
         // SAFETY: the signatures are the ones SimulatorKit uses for these functions.
-        let (mouse_message, button_message) = unsafe {
+        let (mouse_message, button_message, key_message) = unsafe {
             (
                 mem::transmute::<*mut c_void, MouseMessageFn>(mouse_symbol),
                 mem::transmute::<*mut c_void, ButtonMessageFn>(button_symbol),
+                mem::transmute::<*mut c_void, KeyMessageFn>(key_symbol),
             )
         };
 
@@ -132,6 +137,7 @@ impl Indigo {
             queue,
             mouse_message,
             button_message,
+            key_message,
             ack_sender,
             acks,
             pending: 0,
@@ -143,7 +149,7 @@ impl Indigo {
         while let Ok(ack) = self.acks.try_recv() {
             self.pending -= 1;
             if let Some(text) = ack {
-                bail!("the simulator rejected a touch: {text}");
+                bail!("the simulator rejected an event: {text}");
             }
         }
         Ok(())
@@ -165,7 +171,7 @@ impl Indigo {
         // The client owns the message from here on (freeWhenDone) and copies the block.
         unsafe {
             let send: SendFn = mem::transmute(ffi::objc_msgSend as unsafe extern "C-unwind" fn());
-            guard("sending a touch", || {
+            guard("sending an event", || {
                 send(
                     Retained::as_ptr(&self.client),
                     sel!(sendWithMessage:freeWhenDone:completionQueue:completion:),
@@ -273,18 +279,31 @@ impl Transport for Indigo {
         Ok(())
     }
 
+    fn send_key(&mut self, usage: u8, pressed: bool) -> Result<()> {
+        self.check_acks()?;
+        // SAFETY: SimulatorKit returns a complete message in a malloc buffer.
+        unsafe {
+            let message = (self.key_message)(usage.into(), if pressed { 1 } else { 2 });
+            ensure!(
+                !message.is_null(),
+                "SimulatorKit did not build a key message"
+            );
+            self.deliver(message)
+        }
+    }
+
     fn flush(&mut self) -> Result<()> {
         let mut failure = None;
         while self.pending > 0 {
             let ack = self
                 .acks
                 .recv_timeout(ACK_TIMEOUT)
-                .context("the simulator did not acknowledge a touch")?;
+                .context("the simulator did not acknowledge an event")?;
             self.pending -= 1;
             failure = failure.or(ack);
         }
         match failure {
-            Some(text) => bail!("the simulator rejected a touch: {text}"),
+            Some(text) => bail!("the simulator rejected an event: {text}"),
             None => Ok(()),
         }
     }

@@ -141,10 +141,18 @@ fn home_message(pressed: bool) -> Dict {
     envelope(c"IndigoButtonEvent", false, &payload)
 }
 
+/// A key going down or up. The keyboard on the screen stays there, because for the simulator these
+/// keys do not come from a physical one.
+fn key_message(usage: u8, pressed: bool, is_barrier: bool) -> Dict {
+    let payload = Dict::new()
+        .uint(c"usageCode", usage.into())
+        .uint(c"state", if pressed { 1 } else { 2 });
+    envelope(c"IndigoKeyboardButtonEvent", is_barrier, &payload)
+}
+
 /// A release of key 0, which means "no key", marked so that the daemon replies to it.
 fn probe_message() -> Dict {
-    let payload = Dict::new().uint(c"usageCode", 0).uint(c"state", 2);
-    envelope(c"IndigoKeyboardButtonEvent", true, &payload)
+    key_message(0, false, true)
 }
 
 fn is_error(object: Xpc) -> bool {
@@ -282,6 +290,11 @@ impl Transport for Dtuhid {
     fn press_home(&mut self) -> Result<()> {
         self.send_message(&home_message(true));
         self.send_message(&home_message(false));
+        Ok(())
+    }
+
+    fn send_key(&mut self, usage: u8, pressed: bool) -> Result<()> {
+        self.send_message(&key_message(usage, pressed, false));
         Ok(())
     }
 

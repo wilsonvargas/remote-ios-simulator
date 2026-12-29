@@ -60,6 +60,12 @@ enum Command {
         #[command(flatten)]
         target: Target,
     },
+    /// Press a key, given its number in the keyboard page of the USB HID usage tables (4 is A)
+    Key {
+        usage: u8,
+        #[command(flatten)]
+        target: Target,
+    },
     /// Tap a point, given as fractions of the screen (0.5 0.5 is the center)
     Tap {
         #[arg(value_parser = coordinate)]
@@ -110,6 +116,12 @@ fn main() -> Result<()> {
         Command::Home { target } => {
             let mut session = connect(target)?;
             session.transport.press_home()?;
+            session.transport.flush()
+        }
+        Command::Key { usage, target } => {
+            let mut session = connect(target)?;
+            session.transport.send_key(usage, true)?;
+            session.transport.send_key(usage, false)?;
             session.transport.flush()
         }
         Command::Tap { x, y, target } => {

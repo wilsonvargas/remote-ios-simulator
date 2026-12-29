@@ -7,6 +7,7 @@ mod app;
 mod discovery;
 mod finger;
 mod installer;
+mod keyboard;
 mod remote;
 mod settings;
 mod ssh;

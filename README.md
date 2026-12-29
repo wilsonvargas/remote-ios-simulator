@@ -35,6 +35,11 @@ que tengas abiertos.
 | Tocar y arrastrar | El ratón | |
 | Inicio | Casa | Ctrl+Mayús+H |
 | Captura en resolución nativa | Cámara | Ctrl+S |
+| Escribir | | Las teclas van al simulador |
+| Atajos de iOS, como ⌘C o ⌘V | | Ctrl en lugar de ⌘ |
+
+Las teclas se envían por su posición. El carácter que escriben depende de la distribución de teclado
+del simulador, que puede no ser la de tu equipo. Copiar y pegar usa el portapapeles del simulador.
 
 Las capturas se guardan en `Imágenes/RemoteSimulator`. `rsim --help` muestra las opciones.
 
@@ -44,12 +49,13 @@ Con el agente que instaló la app, o con el del paquete `rsim-agent-macos`:
 
 ```sh
 cd ~/Library/Application\ Support/RemoteSimulator
-./rsim-agent-0.2.0 list            # simuladores; * indica los encendidos
-./rsim-agent-0.2.0 doctor          # versiones y transporte de toques que se usará
-./rsim-agent-0.2.0 swipe 0.8 0.5 0.2 0.5
-./rsim-agent-0.2.0 tap 0.5 0.5
-./rsim-agent-0.2.0 home
-./rsim-agent-0.2.0 screenshot ~/pantalla.png
+./rsim-agent-0.3.0 list            # simuladores; * indica los encendidos
+./rsim-agent-0.3.0 doctor          # versiones y transporte de toques que se usará
+./rsim-agent-0.3.0 swipe 0.8 0.5 0.2 0.5
+./rsim-agent-0.3.0 tap 0.5 0.5
+./rsim-agent-0.3.0 home
+./rsim-agent-0.3.0 key 4           # la tecla A; es su número en las tablas de USB HID
+./rsim-agent-0.3.0 screenshot ~/pantalla.png
 ```
 
 Las coordenadas son fracciones de la pantalla: `0 0` es la esquina superior izquierda y `1 1` la
@@ -73,8 +79,8 @@ CoreSimulator, sin pedir el permiso de Grabación de pantalla, y la codifica en 
 Solo envía una imagen cuando algo cambia, hasta 60 por segundo, y la reduce a 1600 píxeles de alto
 para que el cliente la decodifique a tiempo (`--max-height` lo cambia).
 
-**Toques.** Apple no ofrece una API pública, así que el agente usa una de dos vías según la versión
-de CoreSimulator:
+**Toques y teclas.** Apple no ofrece una API pública, así que el agente usa una de dos vías según la
+versión de CoreSimulator:
 
 | Transporte | Xcode | Vía | Probado en un simulador |
 |---|---|---|---|
@@ -87,7 +93,8 @@ basan en el trabajo de [idb](https://github.com/facebook/idb); consulta
 
 ## Limitaciones actuales
 
-- No hay teclado, gestos con dos dedos ni más botones que el de inicio.
+- No hay gestos con dos dedos ni más botones que el de inicio.
+- El portapapeles no se comparte entre el simulador y tu equipo.
 - Al girar el dispositivo, la imagen no gira en la ventana.
 - Compilar e instalar apps sigue siendo un paso aparte.
 
