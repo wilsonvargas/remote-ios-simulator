@@ -18,7 +18,7 @@ use objc2::{
     runtime::{AnyClass, AnyObject, Bool, Sel},
     sel,
 };
-use rsim_protocol::TouchPhase;
+use rsim_protocol::{Point, TouchPhase};
 
 use super::{TouchEvent, Transport};
 use crate::simulator::{self, describe, error_text, guard};
@@ -41,6 +41,10 @@ const TOUCH_Y: usize = 0x44;
 const TOUCH_SIZE: usize = 0x70;
 const PAYLOAD_SIZE: usize = 0x90;
 const MESSAGE_SIZE: usize = PAYLOAD + 2 * PAYLOAD_SIZE;
+/// Where the messages that SimulatorKit builds repeat the first finger, and where they have the
+/// second one. They are further apart than in the ones built here.
+const BUILT_SUMMARY: usize = 0xA0;
+const BUILT_SECOND: usize = 0x140;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -186,6 +190,39 @@ impl Indigo {
         Ok(())
     }
 
+    /// Builds a message with two fingers in a `malloc` buffer that the caller owns.
+    fn pair_message(&self, phase: TouchPhase, first: Point, second: Point) -> Result<*mut u8> {
+        let place = |at: Point| CGPoint {
+            x: at.x(),
+            y: at.y(),
+        };
+        let unit = CGSize {
+            width: 1.0,
+            height: 1.0,
+        };
+        // SAFETY: with two points, SimulatorKit returns a malloc'd message with three payloads,
+        // which covers the coordinates written here.
+        unsafe {
+            let message = (self.mouse_message)(
+                &mut place(first),
+                &mut place(second),
+                DIGITIZER_TARGET,
+                direction(phase),
+                unit,
+                0,
+            );
+            ensure!(
+                !message.is_null(),
+                "SimulatorKit did not build a touch message"
+            );
+            for (payload, at) in [(0, first), (BUILT_SUMMARY, first), (BUILT_SECOND, second)] {
+                write(message, payload + TOUCH_X, at.x());
+                write(message, payload + TOUCH_Y, at.y());
+            }
+            Ok(message)
+        }
+    }
+
     /// Builds a single-touch message in a `malloc` buffer that the caller owns.
     ///
     /// SimulatorKit only builds multi-touch messages, so its contact is copied into a
@@ -200,12 +237,6 @@ impl Indigo {
             width: 1.0,
             height: 1.0,
         };
-        // A movement is another "down" for the same contact.
-        let direction = if event.phase == TouchPhase::Ended {
-            2
-        } else {
-            1
-        };
         // SAFETY: the builder returns a malloc'd message of at least 0xC0 bytes, which covers the
         // contact read here. All other accesses stay inside the MESSAGE_SIZE bytes of `message`.
         unsafe {
@@ -213,7 +244,7 @@ impl Indigo {
                 &mut point,
                 ptr::null_mut(),
                 DIGITIZER_TARGET,
-                direction,
+                direction(event.phase),
                 unit,
                 0,
             );
@@ -248,6 +279,11 @@ impl Indigo {
     }
 }
 
+/// A movement is another "down" for the same contact.
+fn direction(phase: TouchPhase) -> usize {
+    if phase == TouchPhase::Ended { 2 } else { 1 }
+}
+
 /// # Safety
 /// `offset..offset + size_of::<T>()` must be inside the buffer at `base`.
 unsafe fn write<T>(base: *mut u8, offset: usize, value: T) {
@@ -258,8 +294,11 @@ unsafe fn write<T>(base: *mut u8, offset: usize, value: T) {
 impl Transport for Indigo {
     fn send(&mut self, event: TouchEvent) -> Result<()> {
         self.check_acks()?;
-        let message = self.message(event)?;
-        // SAFETY: `message` builds a complete one.
+        let message = match event.second {
+            Some(second) => self.pair_message(event.phase, event.at, second)?,
+            None => self.message(event)?,
+        };
+        // SAFETY: both build a complete one.
         unsafe { self.deliver(message) }
     }
 

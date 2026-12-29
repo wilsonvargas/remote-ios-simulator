@@ -35,6 +35,11 @@ que tengas abiertos.
 | Acción | Botón | Teclado en Windows y Linux |
 |---|---|---|
 | Tocar y arrastrar | El ratón | |
+| Pellizcar y girar con dos dedos | Arrastrar con el botón derecho | Alt mientras arrastras |
+| Mover dos dedos juntos | Mayús y arrastrar con el botón derecho | Alt+Mayús mientras arrastras |
+| Girar a la izquierda | Flecha a la izquierda | Ctrl+Mayús+L |
+| Girar a la derecha | Flecha a la derecha | Ctrl+Mayús+R |
+| Instalar una app | Flecha hacia abajo, o arrastrarla a la ventana | |
 | Inicio | Casa | Ctrl+Mayús+H |
 | Captura en resolución nativa | Cámara | Ctrl+S |
 | Escribir | | Las teclas van al simulador |
@@ -47,6 +52,13 @@ El texto que copias en tu equipo se puede pegar en el simulador, con Ctrl+V o co
 eso, la app lo envía al simulador cuando su ventana pasa a estar en uso. Lo que copias en el simulador
 no llega a tu equipo, y las imágenes tampoco se envían.
 
+Al girar, se gira el dispositivo entero. Si la app abierta no admite esa posición, se ve de lado, igual
+que en un dispositivo real; es lo que hace la pantalla de inicio del iPhone.
+
+Se instalan apps compiladas para el simulador: una carpeta `.app`, o un `.zip`, `.tar.gz` o `.ipa` que
+la contenga. Las compiladas para dispositivos reales no funcionan en él. En Linux con Wayland no se
+pueden arrastrar a la ventana, así que usa el botón.
+
 Las capturas se guardan en `Imágenes/RemoteSimulator`. `rsim --help` muestra las opciones.
 
 ## Diagnóstico desde la Mac
@@ -55,14 +67,17 @@ Con el agente que instaló la app, o con el del paquete `rsim-agent-macos`:
 
 ```sh
 cd ~/Library/Application\ Support/RemoteSimulator
-./rsim-agent-0.4.0 list            # simuladores; * indica los encendidos
-./rsim-agent-0.4.0 doctor          # versiones y transporte de toques que se usará
-./rsim-agent-0.4.0 swipe 0.8 0.5 0.2 0.5
-./rsim-agent-0.4.0 tap 0.5 0.5
-./rsim-agent-0.4.0 home
-./rsim-agent-0.4.0 key 4           # la tecla A; es su número en las tablas de USB HID
-./rsim-agent-0.4.0 copy 'año'      # texto para pegar en el simulador
-./rsim-agent-0.4.0 screenshot ~/pantalla.png
+./rsim-agent-0.5.0 list            # simuladores; * indica los encendidos
+./rsim-agent-0.5.0 doctor          # versiones y transporte de toques que se usará
+./rsim-agent-0.5.0 swipe 0.8 0.5 0.2 0.5
+./rsim-agent-0.5.0 tap 0.5 0.5
+./rsim-agent-0.5.0 home
+./rsim-agent-0.5.0 key 4           # la tecla A; es su número en las tablas de USB HID
+./rsim-agent-0.5.0 copy 'año'      # texto para pegar en el simulador
+./rsim-agent-0.5.0 pinch           # separa dos dedos; con --close los junta
+./rsim-agent-0.5.0 rotate landscape-left
+./rsim-agent-0.5.0 install ~/MiApp.app
+./rsim-agent-0.5.0 screenshot ~/pantalla.png
 ```
 
 Las coordenadas son fracciones de la pantalla: `0 0` es la esquina superior izquierda y `1 1` la
@@ -86,6 +101,9 @@ CoreSimulator, sin pedir el permiso de Grabación de pantalla, y la codifica en 
 Solo envía una imagen cuando algo cambia, hasta 60 por segundo, y la reduce a 1600 píxeles de alto
 para que el cliente la decodifique a tiempo (`--max-height` lo cambia).
 
+**Giro.** La pantalla del simulador nunca gira: las apps dibujan de lado en ella. RemoteSimulator gira la
+imagen y los toques según cómo esté el dispositivo.
+
 **Toques y teclas.** Apple no ofrece una API pública, así que el agente usa una de dos vías según la
 versión de CoreSimulator:
 
@@ -100,10 +118,9 @@ basan en el trabajo de [idb](https://github.com/facebook/idb); consulta
 
 ## Limitaciones actuales
 
-- No hay gestos con dos dedos ni más botones que el de inicio.
-- El portapapeles no se comparte entre el simulador y tu equipo.
-- Al girar el dispositivo, la imagen no gira en la ventana.
-- Compilar e instalar apps sigue siendo un paso aparte.
+- El único botón del dispositivo que hay es el de inicio.
+- Lo que se copia en el simulador no llega a tu equipo.
+- Las apps se compilan aparte.
 
 ## Desarrollo
 

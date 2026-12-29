@@ -18,13 +18,15 @@ use std::{
 use anyhow::{Context, Result, bail, ensure};
 use block2::{Block, RcBlock};
 use objc2::{msg_send, rc::Retained, runtime::AnyObject};
-use objc2_foundation::NSString;
-use rsim_protocol::{Point, TouchPhase};
+use objc2_foundation::{NSData, NSDictionary, NSString, ns_string};
+use rsim_protocol::{Orientation, Point, TouchPhase};
 
 use super::{TouchEvent, Transport};
 use crate::simulator::{Library, describe};
 
-const SERVICE: &CStr = c"com.apple.coredevice.feature.remote.hid.digitizer";
+const DIGITIZER: &CStr = c"com.apple.coredevice.feature.remote.hid.digitizer";
+/// The controls of the virtual machine, among them how the device is held.
+const CONTROLS: &CStr = c"com.apple.coredevice.feature.remote.hid.vendordefined";
 /// `dtuhidd` starts on demand and launchd throttles its restarts, so early attempts can fail.
 const ATTEMPTS: u32 = 5;
 const REPLY_TIMEOUT: Duration = Duration::from_secs(4);
@@ -44,6 +46,12 @@ unsafe extern "C" {
     fn xpc_get_type(object: Xpc) -> *const c_void;
     fn xpc_dictionary_create(keys: *const *const c_char, values: *const Xpc, count: usize) -> Xpc;
     fn xpc_dictionary_set_bool(dictionary: Xpc, key: *const c_char, value: bool);
+    fn xpc_dictionary_set_data(
+        dictionary: Xpc,
+        key: *const c_char,
+        bytes: *const c_void,
+        length: usize,
+    );
     fn xpc_dictionary_set_double(dictionary: Xpc, key: *const c_char, value: f64);
     fn xpc_dictionary_set_string(dictionary: Xpc, key: *const c_char, value: *const c_char);
     fn xpc_dictionary_set_uint64(dictionary: Xpc, key: *const c_char, value: u64);
@@ -59,6 +67,13 @@ unsafe extern "C" {
         handler: *const Handler,
     );
     fn xpc_connection_send_barrier(connection: Xpc, barrier: *const Block<dyn Fn()>);
+}
+
+const SERIALIZE_TO_BINARY: usize = 1;
+
+#[link(name = "IOKit", kind = "framework")]
+unsafe extern "C" {
+    fn IOCFSerialize(object: *const c_void, options: usize) -> *mut NSData;
 }
 
 type EndpointFromPort = unsafe extern "C" fn(u32, u64, u64) -> Xpc;
@@ -88,6 +103,14 @@ impl Dict {
         self
     }
 
+    fn data(self, key: &CStr, value: &NSData) -> Self {
+        let bytes = value.to_vec();
+        unsafe {
+            xpc_dictionary_set_data(self.raw(), key.as_ptr(), bytes.as_ptr().cast(), bytes.len());
+        }
+        self
+    }
+
     fn double(self, key: &CStr, value: f64) -> Self {
         unsafe { xpc_dictionary_set_double(self.raw(), key.as_ptr(), value) };
         self
@@ -109,27 +132,30 @@ impl Dict {
     }
 }
 
-fn envelope(message_type: &CStr, is_barrier: bool, payload: &Dict) -> Dict {
+fn envelope(service: &CStr, message_type: &CStr, is_barrier: bool, payload: &Dict) -> Dict {
     Dict::new()
         .string(c"messageType", message_type)
         .bool(c"isBarrier", is_barrier)
-        .string(c"featureIdentifier", SERVICE)
+        .string(c"featureIdentifier", service)
         .dict(c"payload", payload)
 }
 
-fn touch_message(phase: TouchPhase, at: Point) -> Dict {
-    let event_type = match phase {
+fn touch_message(event: TouchEvent) -> Dict {
+    let event_type = match event.phase {
         TouchPhase::Began => 0,
         TouchPhase::Moved => 1,
         TouchPhase::Ended => 2,
     };
-    let point = Dict::new().double(c"x", at.x()).double(c"y", at.y());
-    let payload = Dict::new()
-        .dict(c"pointOne", &point)
+    let point = |at: Point| Dict::new().double(c"x", at.x()).double(c"y", at.y());
+    let mut payload = Dict::new().dict(c"pointOne", &point(event.at));
+    if let Some(second) = event.second {
+        payload = payload.dict(c"pointTwo", &point(second));
+    }
+    let payload = payload
         .uint(c"eventType", event_type)
         .uint(c"edge", 0)
         .uint(c"target", 0);
-    envelope(c"IndigoDigitizerEvent", false, &payload)
+    envelope(DIGITIZER, c"IndigoDigitizerEvent", false, &payload)
 }
 
 /// The home button, which HID calls Menu, going down or up.
@@ -138,21 +164,66 @@ fn home_message(pressed: bool) -> Dict {
         .uint(c"usagePage", 0x0C)
         .uint(c"usageCode", 0x40)
         .uint(c"state", if pressed { 1 } else { 2 });
-    envelope(c"IndigoButtonEvent", false, &payload)
+    envelope(DIGITIZER, c"IndigoButtonEvent", false, &payload)
 }
 
 /// A key going down or up. The keyboard on the screen stays there, because for the simulator these
 /// keys do not come from a physical one.
-fn key_message(usage: u8, pressed: bool, is_barrier: bool) -> Dict {
+fn key_message(usage: u8, pressed: bool) -> Dict {
+    key_envelope(DIGITIZER, usage, pressed, false)
+}
+
+fn key_envelope(service: &CStr, usage: u8, pressed: bool, is_barrier: bool) -> Dict {
     let payload = Dict::new()
         .uint(c"usageCode", usage.into())
         .uint(c"state", if pressed { 1 } else { 2 });
-    envelope(c"IndigoKeyboardButtonEvent", is_barrier, &payload)
+    envelope(service, c"IndigoKeyboardButtonEvent", is_barrier, &payload)
+}
+
+/// The control of the virtual machine that says how the device is held.
+fn orientation_message(orientation: Orientation) -> Result<Dict> {
+    let value = match orientation {
+        Orientation::Portrait => ns_string!("portrait"),
+        Orientation::LandscapeLeft => ns_string!("landscape-left"),
+        Orientation::UpsideDown => ns_string!("pud"),
+        Orientation::LandscapeRight => ns_string!("landscape-right"),
+    };
+    let report = NSDictionary::from_slices(
+        &[
+            ns_string!("provider"),
+            ns_string!("source"),
+            ns_string!("type"),
+            ns_string!("value"),
+        ],
+        &[
+            ns_string!("com.apple.Virtualization.VirtualMachines"),
+            ns_string!("orientation-picker-control"),
+            ns_string!("enum"),
+            value,
+        ],
+    );
+    // SAFETY: a dictionary of strings can be serialized. The data has a +1 reference, and both
+    // types are the same in Core Foundation and in Foundation.
+    let data = unsafe {
+        let data = IOCFSerialize(Retained::as_ptr(&report).cast(), SERIALIZE_TO_BINARY);
+        Retained::from_raw(data).context("could not serialize the orientation")?
+    };
+    let payload = Dict::new()
+        .uint(c"usagePage", 0xFF61)
+        .uint(c"usage", 0x5B)
+        .uint(c"version", 0)
+        .data(c"data", &data);
+    Ok(envelope(
+        CONTROLS,
+        c"IndigoVendorDefinedEvent",
+        false,
+        &payload,
+    ))
 }
 
 /// A release of key 0, which means "no key", marked so that the daemon replies to it.
-fn probe_message() -> Dict {
-    key_message(0, false, true)
+fn probe_message(service: &CStr) -> Dict {
+    key_envelope(service, 0, false, true)
 }
 
 fn is_error(object: Xpc) -> bool {
@@ -161,6 +232,7 @@ fn is_error(object: Xpc) -> bool {
 }
 
 pub struct Dtuhid {
+    service: &'static CStr,
     connection: Retained<AnyObject>,
     /// How many times the connection failed. The daemon forgets the current touch when it does.
     errors: Arc<AtomicU32>,
@@ -171,7 +243,7 @@ impl Dtuhid {
     pub fn connect(device: &AnyObject) -> Result<Self> {
         let mut attempt = 1;
         loop {
-            let connection = Self::open(device)?;
+            let connection = Self::open(device, DIGITIZER)?;
             match connection.probe() {
                 Ok(()) => return Ok(connection),
                 Err(error) if attempt == ATTEMPTS => {
@@ -184,7 +256,16 @@ impl Dtuhid {
         }
     }
 
-    fn open(device: &AnyObject) -> Result<Self> {
+    /// Turns the device, in the systems where the virtual machine controls it. The others may not
+    /// have the service, or ignore the message.
+    pub fn rotate(device: &AnyObject, orientation: Orientation) -> Result<()> {
+        let mut connection = Self::open(device, CONTROLS)?;
+        connection.probe()?;
+        connection.send_message(&orientation_message(orientation)?);
+        connection.flush()
+    }
+
+    fn open(device: &AnyObject, service: &'static CStr) -> Result<Self> {
         let process = Library::process()?;
         let endpoint_from_port = process.symbol(c"xpc_endpoint_create_mach_port_4sim")?;
         let connection_from_endpoint = process.symbol(c"xpc_connection_create_from_endpoint")?;
@@ -207,13 +288,13 @@ impl Dtuhid {
                 mem::transmute(connection_from_endpoint);
             let enable_sim_to_host: EnableSimToHost = mem::transmute(enable_sim_to_host);
 
-            let service = NSString::from_str(&SERVICE.to_string_lossy());
+            let name = NSString::from_str(&service.to_string_lossy());
             let mut error: *mut AnyObject = ptr::null_mut();
-            let port: u32 = msg_send![device, lookup: &*service, error: &mut error];
+            let port: u32 = msg_send![device, lookup: &*name, error: &mut error];
             if port == 0 {
                 return Err(describe(
                     error,
-                    "the simulator has no dtuhidd touch service",
+                    &format!("the simulator has no {name} service"),
                 ));
             }
             let endpoint = Retained::from_raw(endpoint_from_port(port, 0, 0))
@@ -226,6 +307,7 @@ impl Dtuhid {
             xpc_connection_set_event_handler(raw, RcBlock::as_ptr(&handler));
             xpc_connection_resume(raw);
             Ok(Self {
+                service,
                 connection,
                 errors,
                 seen_errors: 0,
@@ -248,7 +330,7 @@ impl Dtuhid {
         unsafe {
             xpc_connection_send_message_with_reply(
                 self.raw(),
-                probe_message().raw(),
+                probe_message(self.service).raw(),
                 ptr::null_mut(),
                 RcBlock::as_ptr(&handler),
             );
@@ -283,7 +365,7 @@ impl Transport for Dtuhid {
             self.seen_errors = self.errors.load(Ordering::SeqCst);
         }
         self.check_connection()?;
-        self.send_message(&touch_message(event.phase, event.at));
+        self.send_message(&touch_message(event));
         Ok(())
     }
 
@@ -294,7 +376,7 @@ impl Transport for Dtuhid {
     }
 
     fn send_key(&mut self, usage: u8, pressed: bool) -> Result<()> {
-        self.send_message(&key_message(usage, pressed, false));
+        self.send_message(&key_message(usage, pressed));
         Ok(())
     }
 

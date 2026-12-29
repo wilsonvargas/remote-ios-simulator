@@ -18,7 +18,7 @@ pub struct Toast {
 impl Toast {
     pub fn new(notice: Notice) -> Self {
         let seconds = match notice {
-            Notice::Saved(_) => 4,
+            Notice::Saved(_) | Notice::Installed(_) => 4,
             Notice::Problem(_) => 9,
         };
         Self {
@@ -49,6 +49,9 @@ pub fn show(current: &mut Option<Toast>, context: &Context) {
                                 reveal(path);
                                 close = true;
                             }
+                        }
+                        Notice::Installed(name) => {
+                            ui.label(format!("{name} was installed"));
                         }
                         Notice::Problem(text) => {
                             let text = RichText::new(text).color(ui.visuals().error_fg_color);

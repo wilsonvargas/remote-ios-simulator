@@ -17,7 +17,7 @@ use openh264::{
     formats::{RgbSliceU8, YUVBuffer},
 };
 use rsim_protocol::{
-    Device, Point, TouchPhase,
+    Device, Orientation, Point, TouchPhase,
     wire::{AgentMessage, ClientMessage, MAGIC},
 };
 use russh::{
@@ -53,6 +53,9 @@ struct Mac {
     /// The keys that went down or up.
     keys: Vec<(u8, bool)>,
     clipboard: String,
+    orientation: Orientation,
+    /// How many apps were installed.
+    apps: usize,
     clients: Vec<Handle>,
 }
 
@@ -150,6 +153,14 @@ impl FakeMac {
 
     pub fn clipboard(&self) -> String {
         self.mac.lock().unwrap().clipboard.clone()
+    }
+
+    pub fn orientation(&self) -> Orientation {
+        self.mac.lock().unwrap().orientation
+    }
+
+    pub fn apps(&self) -> usize {
+        self.mac.lock().unwrap().apps
     }
 
     pub fn home_presses(&self) -> usize {
@@ -308,6 +319,15 @@ fn run(command: &str, mac: &SharedMac, input: mpsc::Receiver<Vec<u8>>, output: &
             thread::sleep(Duration::from_millis(1000));
             mac.lock().unwrap().booted.remove(udid);
         }
+        ["install", "--udid", _, "--size", size] => {
+            thread::sleep(Duration::from_millis(500));
+            let received: usize = input.iter().map(|chunk| chunk.len()).sum();
+            if received.to_string() != size {
+                return 1;
+            }
+            mac.lock().unwrap().apps += 1;
+            output.write(b"Text from a login shell\nFake\n".to_vec());
+        }
         ["stream", "--udid", udid, "--max-height", _] => stream(udid, mac, input, output),
         _ => return 2,
     }
@@ -404,7 +424,7 @@ fn stream(udid: &str, mac: &SharedMac, input: mpsc::Receiver<Vec<u8>>, output: &
 
 #[derive(Default)]
 struct Screen {
-    finger: Option<Point>,
+    fingers: [Option<Point>; 2],
     /// Changes the color, to see the home button work.
     home_presses: usize,
 }
@@ -440,14 +460,20 @@ fn read_input(
         current: io::Cursor::default(),
     };
     while let Ok(Some(message)) = ClientMessage::read_from(&mut input) {
-        println!("{message:?}");
+        match &message {
+            // It may be private.
+            ClientMessage::Clipboard(text) => println!("Clipboard({} bytes)", text.len()),
+            message => println!("{message:?}"),
+        }
         match message {
-            ClientMessage::Touch { phase, at } => {
-                screen.lock().unwrap().finger = (phase != TouchPhase::Ended).then_some(at);
+            ClientMessage::Touch { phase, at, second } => {
+                let down = phase != TouchPhase::Ended;
+                screen.lock().unwrap().fingers = [Some(at), second].map(|at| at.filter(|_| down));
             }
             ClientMessage::Key { usage, pressed } => {
                 mac.lock().unwrap().keys.push((usage, pressed));
             }
+            ClientMessage::Rotate(to) => mac.lock().unwrap().orientation = to,
             ClientMessage::Clipboard(text) => mac.lock().unwrap().clipboard = text,
             ClientMessage::Home => {
                 screen.lock().unwrap().home_presses += 1;
@@ -465,15 +491,20 @@ fn draw(step: usize, screen: &Screen) -> Vec<u8> {
     let mut pixels = Vec::with_capacity(WIDTH * HEIGHT * 3);
     let line = step * 4 % HEIGHT;
     let blue = if screen.home_presses % 2 == 1 { 200 } else { 0 };
-    let finger = screen.finger.map(|at| {
-        (
-            (at.x() * WIDTH as f64) as usize,
-            (at.y() * HEIGHT as f64) as usize,
-        )
+    let fingers = screen.fingers.map(|finger| {
+        finger.map(|at| {
+            (
+                (at.x() * WIDTH as f64) as usize,
+                (at.y() * HEIGHT as f64) as usize,
+            )
+        })
     });
     for y in 0..HEIGHT {
         for x in 0..WIDTH {
-            let touched = finger.is_some_and(|(fx, fy)| x.abs_diff(fx) < 20 && y.abs_diff(fy) < 20);
+            let touched = fingers
+                .iter()
+                .flatten()
+                .any(|(fx, fy)| x.abs_diff(*fx) < 20 && y.abs_diff(*fy) < 20);
             pixels.extend(if touched {
                 [255, 255, 255]
             } else if y.abs_diff(line) < 4 {

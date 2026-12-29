@@ -1,4 +1,4 @@
-//! Touch and keyboard injection.
+//! Touch and keyboard injection, and rotation.
 //!
 //! Apple offers no public API for this, so there are two private routes into the simulator:
 //!
@@ -10,6 +10,8 @@
 mod dtuhid;
 #[cfg(target_os = "macos")]
 mod indigo;
+#[cfg(target_os = "macos")]
+mod rotation;
 
 use std::{
     thread,
@@ -33,6 +35,8 @@ pub enum TransportKind {
 pub struct TouchEvent {
     pub phase: TouchPhase,
     pub at: Point,
+    /// The other finger. A touch has it from its beginning to its end, or never.
+    pub second: Option<Point>,
 }
 
 pub trait Transport {
@@ -69,25 +73,41 @@ pub fn default_transport(core_simulator_version: &str) -> TransportKind {
 }
 
 pub fn tap(at: Point) -> Vec<TouchEvent> {
-    let event = |phase| TouchEvent { phase, at };
+    let event = |phase| TouchEvent {
+        phase,
+        at,
+        second: None,
+    };
     vec![event(TouchPhase::Began), event(TouchPhase::Ended)]
 }
 
 /// A drag made of `steps` movements, at least one.
 pub fn swipe(from: Point, to: Point, steps: u32) -> Vec<TouchEvent> {
+    drag(|t| (from.lerp(to, t), None), steps)
+}
+
+/// Two fingers that move away from each other around the center, or towards it.
+pub fn pinch(open: bool, steps: u32) -> Vec<TouchEvent> {
+    drag(
+        |t| {
+            let distance = 0.05 + 0.3 * if open { t } else { 1.0 - t };
+            let finger = |x| Point::new(x, 0.5).expect("it is inside the screen");
+            (finger(0.5 - distance), Some(finger(0.5 + distance)))
+        },
+        steps,
+    )
+}
+
+/// `place` says where the fingers are at each moment, from 0 to 1.
+fn drag(place: impl Fn(f64) -> (Point, Option<Point>), steps: u32) -> Vec<TouchEvent> {
     let steps = steps.max(1);
-    let mut events = vec![TouchEvent {
-        phase: TouchPhase::Began,
-        at: from,
-    }];
-    events.extend((1..=steps).map(|i| TouchEvent {
-        phase: TouchPhase::Moved,
-        at: from.lerp(to, f64::from(i) / f64::from(steps)),
-    }));
-    events.push(TouchEvent {
-        phase: TouchPhase::Ended,
-        at: to,
-    });
+    let event = |phase, t| {
+        let (at, second) = place(t);
+        TouchEvent { phase, at, second }
+    };
+    let mut events = vec![event(TouchPhase::Began, 0.0)];
+    events.extend((1..=steps).map(|i| event(TouchPhase::Moved, f64::from(i) / f64::from(steps))));
+    events.push(event(TouchPhase::Ended, 1.0));
     events
 }
 
@@ -114,7 +134,7 @@ pub fn play(
             if i > 0 && event.phase != TouchPhase::Ended {
                 let _ = transport.send(TouchEvent {
                     phase: TouchPhase::Ended,
-                    at: event.at,
+                    ..*event
                 });
             }
             return Err(error);
@@ -130,6 +150,8 @@ pub fn play(
 
 #[cfg(target_os = "macos")]
 pub use crate::simulator::{core_simulator_version, developer_dir};
+#[cfg(target_os = "macos")]
+pub use rotation::rotate;
 
 #[cfg(target_os = "macos")]
 pub fn connect(udid: &str, requested: Option<TransportKind>) -> Result<Session> {
@@ -153,12 +175,17 @@ pub fn connect(udid: &str, requested: Option<TransportKind>) -> Result<Session> 
 }
 
 #[cfg(not(target_os = "macos"))]
-pub use unsupported::{connect, core_simulator_version, developer_dir};
+pub use unsupported::{connect, core_simulator_version, developer_dir, rotate};
 
 /// Lets the rest of the agent build and be tested on other systems.
 #[cfg(not(target_os = "macos"))]
 mod unsupported {
     use super::{Result, Session, TransportKind};
+    use rsim_protocol::Orientation;
+
+    pub fn rotate(_: &str, _: Orientation) -> Result<()> {
+        anyhow::bail!("the agent only drives simulators on macOS")
+    }
 
     pub fn connect(_: &str, _: Option<TransportKind>) -> Result<Session> {
         anyhow::bail!("the agent only drives simulators on macOS")
@@ -230,6 +257,16 @@ mod tests {
             (TouchPhase::Ended, p(0.5, 0.2))
         );
         assert!((events[2].at.y() - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_pinch_keeps_both_fingers_on_the_screen() {
+        let distance = |event: &TouchEvent| event.second.unwrap().x() - event.at.x();
+        for open in [true, false] {
+            let events = pinch(open, 10);
+            assert_eq!(events.len(), 12);
+            assert_eq!(distance(&events[11]) > distance(&events[0]), open);
+        }
     }
 
     #[test]

@@ -15,7 +15,7 @@ use std::{
 
 use anyhow::{Result, ensure};
 use rsim_protocol::{
-    Point, TouchPhase,
+    TouchPhase,
     wire::{AgentMessage, ClientMessage, MAGIC},
 };
 
@@ -108,7 +108,7 @@ fn serve_input(udid: &str, output: &Output) {
     let mut input = Input {
         udid,
         transport: None,
-        finger: None,
+        touch: None,
         keys: BTreeSet::new(),
     };
     // Connecting takes a while, so it is done before the first touch.
@@ -119,13 +119,18 @@ fn serve_input(udid: &str, output: &Output) {
     let mut stdin = io::stdin().lock();
     loop {
         match ClientMessage::read_from(&mut stdin) {
-            Ok(Some(ClientMessage::Touch { phase, at })) => {
-                if let Err(error) = input.send(phase, at) {
+            Ok(Some(ClientMessage::Touch { phase, at, second })) => {
+                if let Err(error) = input.send(TouchEvent { phase, at, second }) {
                     output.warn(&error);
                 }
             }
             Ok(Some(ClientMessage::Key { usage, pressed })) => {
                 if let Err(error) = input.send_key(usage, pressed) {
+                    output.warn(&error);
+                }
+            }
+            Ok(Some(ClientMessage::Rotate(orientation))) => {
+                if let Err(error) = touch::rotate(udid, orientation) {
                     output.warn(&error);
                 }
             }
@@ -160,8 +165,8 @@ fn serve_input(udid: &str, output: &Output) {
 struct Input<'a> {
     udid: &'a str,
     transport: Option<Box<dyn Transport>>,
-    /// Where the finger is, while it is down.
-    finger: Option<Point>,
+    /// The last event of the touch, until it ends.
+    touch: Option<TouchEvent>,
     /// The keys that are down.
     keys: BTreeSet<u8>,
 }
@@ -175,18 +180,16 @@ impl Input<'_> {
         Ok(self.transport.insert(transport).as_mut())
     }
 
-    fn send(&mut self, phase: TouchPhase, at: Point) -> Result<()> {
-        if phase != TouchPhase::Began && self.finger.is_none() {
+    fn send(&mut self, event: TouchEvent) -> Result<()> {
+        if event.phase != TouchPhase::Began && self.touch.is_none() {
             return Ok(()); // The rest of a gesture that failed, and was already reported.
         }
-        self.finger = (phase != TouchPhase::Ended).then_some(at);
-        let result = self
-            .connect()
-            .and_then(|transport| transport.send(TouchEvent { phase, at }));
+        self.touch = (event.phase != TouchPhase::Ended).then_some(event);
+        let result = self.connect().and_then(|transport| transport.send(event));
         if result.is_err() {
             // The next touch starts over with a new connection.
             self.transport = None;
-            self.finger = None;
+            self.touch = None;
         }
         result
     }
@@ -214,13 +217,14 @@ impl Input<'_> {
         result
     }
 
-    /// Releases the finger and the keys that the client left down.
+    /// Releases the fingers and the keys that the client left down.
     fn release(&mut self) {
-        if self.finger.is_none() && self.keys.is_empty() {
+        if self.touch.is_none() && self.keys.is_empty() {
             return;
         }
-        if let Some(at) = self.finger {
-            let _ = self.send(TouchPhase::Ended, at);
+        if let Some(touch) = self.touch {
+            let phase = TouchPhase::Ended;
+            let _ = self.send(TouchEvent { phase, ..touch });
         }
         for usage in std::mem::take(&mut self.keys) {
             let _ = self.send_key(usage, false);

@@ -1,3 +1,4 @@
+mod apps;
 #[cfg(target_os = "macos")]
 mod encoder;
 #[cfg(any(test, target_os = "macos"))]
@@ -11,11 +12,11 @@ mod simulator;
 mod stream;
 mod touch;
 
-use std::{path::PathBuf, time::Duration};
+use std::{io, path::PathBuf, time::Duration};
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use rsim_protocol::Point;
+use rsim_protocol::{Orientation, Point};
 
 use touch::TransportKind;
 
@@ -73,6 +74,36 @@ enum Command {
         #[arg(long)]
         udid: Option<String>,
     },
+    /// Install an app that was built for the simulator
+    Install {
+        /// An `.app` folder, or an archive with one
+        #[arg(required_unless_present = "size")]
+        app: Option<PathBuf>,
+        /// Read an archive with this many bytes from the standard input
+        #[arg(long, conflicts_with = "app")]
+        size: Option<u64>,
+        /// Defaults to the only booted simulator
+        #[arg(long)]
+        udid: Option<String>,
+    },
+    /// Turn the device
+    Rotate {
+        #[arg(value_enum)]
+        to: Turn,
+        /// Defaults to the only booted simulator
+        #[arg(long)]
+        udid: Option<String>,
+    },
+    /// Move two fingers apart, or together
+    Pinch {
+        #[arg(long)]
+        close: bool,
+        /// Duration in milliseconds
+        #[arg(long, default_value_t = 400)]
+        ms: u64,
+        #[command(flatten)]
+        target: Target,
+    },
     /// Tap a point, given as fractions of the screen (0.5 0.5 is the center)
     Tap {
         #[arg(value_parser = coordinate)]
@@ -98,6 +129,25 @@ enum Command {
         #[command(flatten)]
         target: Target,
     },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Turn {
+    Portrait,
+    LandscapeLeft,
+    UpsideDown,
+    LandscapeRight,
+}
+
+impl From<Turn> for Orientation {
+    fn from(turn: Turn) -> Self {
+        match turn {
+            Turn::Portrait => Self::Portrait,
+            Turn::LandscapeLeft => Self::LandscapeLeft,
+            Turn::UpsideDown => Self::UpsideDown,
+            Turn::LandscapeRight => Self::LandscapeRight,
+        }
+    }
 }
 
 #[derive(clap::Args)]
@@ -132,6 +182,24 @@ fn main() -> Result<()> {
             session.transport.flush()
         }
         Command::Copy { text, udid } => simctl::copy(&simctl::find(udid.as_deref())?.udid, &text),
+        Command::Install { app, size, udid } => {
+            let udid = simctl::find(udid.as_deref())?.udid;
+            let name = match (app, size) {
+                (Some(app), _) => apps::install(&udid, &app)?,
+                (None, size) => {
+                    apps::install_from(&udid, &mut io::stdin().lock(), size.unwrap_or_default())?
+                }
+            };
+            println!("{name}");
+            Ok(())
+        }
+        Command::Rotate { to, udid } => {
+            touch::rotate(&simctl::find(udid.as_deref())?.udid, to.into())
+        }
+        Command::Pinch { close, ms, target } => {
+            let (steps, interval) = touch::pacing(Duration::from_millis(ms));
+            gesture(target, &touch::pinch(!close, steps), interval)
+        }
         Command::Tap { x, y, target } => {
             gesture(target, &touch::tap(point(x, y)?), Duration::from_millis(60))
         }

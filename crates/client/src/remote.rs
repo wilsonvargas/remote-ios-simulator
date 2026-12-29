@@ -5,15 +5,21 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{Arc, mpsc},
+    thread,
     time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result};
 use eframe::egui::{self, ViewportId};
 use rsim_protocol::{Device, wire::ClientMessage};
-use tokio::{runtime::Handle, task::JoinHandle, time::sleep};
+use tokio::{
+    runtime::Handle,
+    task::{JoinHandle, spawn_blocking},
+    time::sleep,
+};
 
 use crate::{
+    apps,
     discovery::{self, Host},
     installer,
     ssh::{HostKeyQuestion, Login, Refused, Ssh, quote},
@@ -60,6 +66,14 @@ pub enum Task {
     ShuttingDown,
 }
 
+/// What the user wants to look for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    Archive,
+    /// In Windows and Linux an `.app` is a folder.
+    Folder,
+}
+
 pub enum Phase {
     Booting,
     Streaming(Stream),
@@ -73,6 +87,8 @@ pub struct Simulator {
     pub phase: Phase,
     /// What has to be told once in its window.
     pub notice: Option<Notice>,
+    /// The app that is being installed.
+    pub installing: Option<String>,
 }
 
 /// The window of a simulator.
@@ -94,6 +110,8 @@ enum Event {
     Devices(Result<Vec<Device>>),
     Booted(String, Result<()>),
     ShutDown(String, Result<()>),
+    Picked(String, PathBuf),
+    Installed(String, Result<String>),
     Found(Host),
     ScanFinished,
 }
@@ -212,6 +230,12 @@ impl Remote {
             task.abort();
         }
         self.tasks.clear();
+        for open in &mut self.open {
+            if let Some(app) = open.installing.take() {
+                let text = format!("The connection was lost before {app} was installed");
+                open.notice = Some(Notice::Problem(text));
+            }
+        }
         self.refreshed = None;
         self.refreshing = None;
     }
@@ -300,6 +324,7 @@ impl Remote {
             device,
             phase: Phase::Booting,
             notice: None,
+            installing: None,
         });
         if on {
             self.stream(&udid);
@@ -358,6 +383,60 @@ impl Remote {
         self.runtime.spawn(async move {
             let result = ssh.run(&command).await.map(drop);
             courier.send(event(udid, result));
+        });
+    }
+
+    /// Asks for the app to install, without stopping the windows.
+    pub fn pick(&self, udid: String, pick: Pick) {
+        let courier = self.courier.clone();
+        thread::spawn(move || {
+            let dialog = rfd::FileDialog::new();
+            let picked = match pick {
+                Pick::Archive => dialog
+                    .add_filter("Apps for the simulator", &apps::ARCHIVES)
+                    .pick_file(),
+                Pick::Folder => dialog
+                    .set_title("Choose a folder that ends in .app")
+                    .pick_folder(),
+            };
+            if let Some(app) = picked {
+                courier.send(Event::Picked(udid, app));
+            }
+        });
+    }
+
+    /// Copies an app to the Mac and installs it in an open simulator.
+    pub fn install(&mut self, udid: &str, app: PathBuf) {
+        let Link::Online { ssh, .. } = &self.link else {
+            return;
+        };
+        let (ssh, courier) = (Arc::clone(ssh), self.courier.clone());
+        let Some(open) = self.simulator_mut(udid) else {
+            return;
+        };
+        if let Some(other) = &open.installing {
+            let text = format!("Wait until {other} is installed");
+            open.notice = Some(Notice::Problem(text));
+            return;
+        }
+        open.installing = Some(apps::name(&app));
+        let udid = udid.to_owned();
+        let command = format!(
+            "{} install --udid {} --size",
+            quote(&self.options.agent),
+            quote(&udid)
+        );
+        self.runtime.spawn(async move {
+            let result = async {
+                let archive = spawn_blocking(move || apps::read(&app)).await??;
+                let command = format!("{command} {}", archive.len());
+                let output = ssh.run_with_input(&command, archive).await?;
+                // The login shell may print something before.
+                let name = output.lines().rfind(|line| !line.trim().is_empty());
+                Ok(name.unwrap_or("The app").trim().to_owned())
+            }
+            .await;
+            courier.send(Event::Installed(udid, result));
         });
     }
 
@@ -522,6 +601,16 @@ impl Remote {
                     self.warn(&error);
                 }
             }
+            Event::Picked(udid, app) => self.install(&udid, app),
+            Event::Installed(udid, result) => {
+                if let Some(open) = self.simulator_mut(&udid) {
+                    open.installing = None;
+                    open.notice = Some(match result {
+                        Ok(name) => Notice::Installed(name),
+                        Err(error) => Notice::Problem(format!("{error:#}")),
+                    });
+                }
+            }
             Event::Found(_) | Event::ScanFinished => {}
         }
     }
@@ -627,7 +716,8 @@ mod fake_mac;
 #[cfg(test)]
 mod tests {
     use super::{fake_mac::FakeMac, *};
-    use std::{fs, thread};
+    use rsim_protocol::Orientation;
+    use std::fs;
     use tokio::runtime::Runtime;
 
     struct Test {
@@ -866,6 +956,8 @@ mod tests {
         let udid = test.open(0);
         assert!(test.mac.is_booted(&udid));
 
+        let turned = Orientation::LandscapeLeft;
+        test.remote.send(&udid, ClientMessage::Rotate(turned));
         test.remote.send(&udid, ClientMessage::Home);
         test.remote
             .send(&udid, ClientMessage::Clipboard("ñ".into()));
@@ -876,6 +968,7 @@ mod tests {
         test.remote.send(&udid, ClientMessage::Screenshot);
         assert!(matches!(test.until_notice(&udid), Notice::Saved(path) if path.exists()));
         assert_eq!(test.mac.home_presses(), 1);
+        assert_eq!(test.mac.orientation(), turned);
         assert_eq!(test.mac.clipboard(), "ñ");
         assert_eq!(test.mac.keys(), [(4, true), (4, false)]);
 
@@ -884,6 +977,29 @@ mod tests {
         assert!(test.remote.is_shutting_down());
         test.until("the shutdown", |remote| !remote.is_shutting_down());
         assert!(!test.mac.is_booted(&udid));
+    }
+
+    #[test]
+    fn an_app_is_installed_from_a_folder() {
+        let mut test = Test::new("app");
+        test.connect();
+        let udid = test.open(0);
+        let app = test.folder.join("Mine.app");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(app.join("Info.plist"), "info").unwrap();
+
+        test.remote.install(&udid, app.clone());
+        assert_eq!(test.remote.open[0].installing.as_deref(), Some("Mine.app"));
+        // One at a time.
+        test.remote.install(&udid, app);
+        assert!(matches!(test.until_notice(&udid), Notice::Problem(text) if text.contains("Wait")));
+        assert_eq!(test.until_notice(&udid), Notice::Installed("Fake".into()));
+        assert_eq!(test.remote.open[0].installing, None);
+        assert_eq!(test.mac.apps(), 1);
+
+        test.remote.install(&udid, test.folder.join("missing.zip"));
+        assert!(matches!(test.until_notice(&udid), Notice::Problem(_)));
+        assert_eq!(test.mac.apps(), 1);
     }
 
     #[test]

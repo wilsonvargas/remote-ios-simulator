@@ -119,6 +119,9 @@ pub enum Icon {
     Camera,
     Cross,
     House,
+    Install,
+    TurnLeft,
+    TurnRight,
 }
 
 /// A square button with an icon. They are drawn here because not every font has them.
@@ -153,6 +156,24 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, name: &str) -> Response {
             line(&[(1.8, 10.0), (10.0, 2.8), (18.2, 10.0)]);
             line(&[(4.4, 8.2), (4.4, 17.0), (15.6, 17.0), (15.6, 8.2)]);
             line(&[(8.2, 17.0), (8.2, 12.0), (11.8, 12.0), (11.8, 17.0)]);
+        }
+        Icon::Install => {
+            line(&[(10.0, 2.5), (10.0, 12.0)]);
+            line(&[(6.2, 8.4), (10.0, 12.2), (13.8, 8.4)]);
+            line(&[(2.5, 12.0), (2.5, 17.0), (17.5, 17.0), (17.5, 12.0)]);
+        }
+        Icon::TurnLeft | Icon::TurnRight => {
+            let side = |x: f32| match icon {
+                Icon::TurnLeft => x,
+                _ => 20.0 - x,
+            };
+            // From below, over the top, to the side where the arrow is.
+            let arc = (0..=20_u8).map(|step| {
+                let angle = (60.0 - 12.0 * f32::from(step)).to_radians();
+                (side(10.0 + 6.8 * angle.cos()), 10.5 + 6.8 * angle.sin())
+            });
+            line(&arc.collect::<Vec<_>>());
+            line(&[(side(0.4), 7.6), (side(3.2), 11.0), (side(6.4), 7.6)]);
         }
     }
     response.on_hover_text(name)

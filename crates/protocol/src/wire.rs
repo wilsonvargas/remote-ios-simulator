@@ -8,11 +8,11 @@ use std::io::{self, Error, ErrorKind, Read, Write};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Device, Point, TouchPhase};
+use crate::{Device, Orientation, Point, TouchPhase};
 
 /// Changes whenever the messages stop being compatible. Its first byte appears only once, which
 /// [`skip_to_magic`] relies on.
-pub const MAGIC: &[u8] = b"RSIM-4\n";
+pub const MAGIC: &[u8] = b"RSIM-5\n";
 
 /// How much a login shell may print before the agent starts.
 const MAX_PREAMBLE: u64 = 64 * 1024;
@@ -35,7 +35,10 @@ pub enum ClientMessage {
     Touch {
         phase: TouchPhase,
         at: Point,
+        /// The other finger, which has to be there from the beginning of the touch to its end.
+        second: Option<Point>,
     },
+    Rotate(Orientation),
     /// A key of a keyboard connected to the simulator.
     Key {
         /// Its number in the keyboard page of the USB HID usage tables.
@@ -184,8 +187,13 @@ mod tests {
         let touch = ClientMessage::Touch {
             phase: TouchPhase::Moved,
             at: Point::new(0.1, 1.0).unwrap(),
+            second: Point::new(0.9, 0.0),
         };
-        for message in [touch, ClientMessage::Clipboard("ñ \"🙂\"\n".into())] {
+        for message in [
+            touch,
+            ClientMessage::Clipboard("ñ \"🙂\"\n".into()),
+            ClientMessage::Rotate(Orientation::LandscapeLeft),
+        ] {
             let mut bytes = Vec::new();
             message.write_to(&mut bytes).unwrap();
             let read = ClientMessage::read_from(&mut bytes.as_slice()).unwrap();
@@ -209,7 +217,7 @@ mod tests {
 
     #[test]
     fn magic_is_found_after_shell_output() {
-        let mut stream = b"Welcome! RSIM RSRSIM-4\nrest".as_slice();
+        let mut stream = b"Welcome! RSIM RSRSIM-5\nrest".as_slice();
         skip_to_magic(&mut stream).unwrap();
         assert_eq!(stream, b"rest");
         assert!(skip_to_magic(&mut b"command not found".as_slice()).is_err());

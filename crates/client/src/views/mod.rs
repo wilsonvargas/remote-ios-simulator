@@ -4,9 +4,11 @@ pub mod connect;
 pub mod devices;
 pub mod simulator;
 
+use std::path::PathBuf;
+
 use rsim_protocol::{Device, wire::ClientMessage};
 
-use crate::ssh::Login;
+use crate::{remote::Pick, ssh::Login};
 
 pub enum Action {
     Connect(Login),
@@ -23,4 +25,8 @@ pub enum Action {
     ShutDown(String),
     Retry(String),
     Send(String, ClientMessage),
+    /// Install an app in a simulator.
+    Install(String, PathBuf),
+    /// Ask for the app to install.
+    Pick(String, Pick),
 }

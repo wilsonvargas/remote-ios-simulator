@@ -175,6 +175,8 @@ impl State {
             Action::ShutDown(udid) => self.remote.shut_down(udid),
             Action::Retry(udid) => self.remote.retry(udid),
             Action::Send(udid, message) => self.remote.send(&udid, message),
+            Action::Install(udid, app) => self.remote.install(&udid, app),
+            Action::Pick(udid, pick) => self.remote.pick(udid, pick),
         }
         self.remote.wake();
     }

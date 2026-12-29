@@ -38,6 +38,8 @@ pub struct State {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Notice {
     Saved(PathBuf),
+    /// The name of an app.
+    Installed(String),
     Problem(String),
 }
 
@@ -304,7 +306,7 @@ mod tests {
         let source = YUVBuffer::from_rgb_source(RgbSliceU8::new(&red, (width, height)));
         let video = Encoder::new().unwrap().encode(&source).unwrap().to_vec();
 
-        let mut stream = b"Last login: today\nRSIM-4\n".to_vec();
+        let mut stream = b"Last login: today\nRSIM-5\n".to_vec();
         for message in [
             AgentMessage::Video(video),
             AgentMessage::Error("a problem".into()),
