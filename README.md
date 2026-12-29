@@ -8,6 +8,7 @@
 
 [![CI](https://github.com/wilsonvargas/remote-ios-simulator/actions/workflows/ci.yml/badge.svg)](https://github.com/wilsonvargas/remote-ios-simulator/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![VS Code Marketplace](https://img.shields.io/badge/VS%20Code-Marketplace-blue.svg)](https://marketplace.visualstudio.com/items?itemName=wilsonvargas.remote-simulator)
 
 </div>
 
@@ -93,7 +94,10 @@ Keep `rsim-agent-macos` in the same folder as `rsim`.
 
 ### Visual Studio Code
 
-Open the command palette, run **Extensions: Install from VSIX…** and choose the file. You can also use a
+Install [RemoteSimulator from the Marketplace](https://marketplace.visualstudio.com/items?itemName=wilsonvargas.remote-simulator), or search for
+**RemoteSimulator** in the Extensions view.
+
+To install a `.vsix` from Releases instead, open the command palette, run **Extensions: Install from VSIX…** and choose the file. You can also use a
 terminal:
 
 ```sh
