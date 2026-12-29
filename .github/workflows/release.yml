@@ -131,20 +131,21 @@ jobs:
         run: |
           $folder = "$env:LOCALAPPDATA\Programs\RemoteSimulator"
           $shortcut = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\RemoteSimulator.lnk"
-          function Invoke-Silently($program) {
-            $process = Start-Process $program "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER" -Wait -PassThru
+          $silently = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER"
+          # Without `-Wait`, PowerShell does not wait for programs that have windows.
+          function Invoke-Program($program, $arguments) {
+            $process = Start-Process $program $arguments -Wait -PassThru
             if ($process.ExitCode -ne 0) { throw "$program ended with $($process.ExitCode)" }
           }
           foreach ($time in 1, 2) {
-            Invoke-Silently ".\$env:PACKAGE-setup.exe"
+            Invoke-Program ".\$env:PACKAGE-setup.exe" $silently
             foreach ($file in Get-ChildItem $env:PACKAGE) {
               if ((Get-FileHash $file).Hash -ne (Get-FileHash "$folder\$($file.Name)").Hash) { throw "$file is different" }
             }
             if (-not (Test-Path $shortcut)) { throw "There is no shortcut" }
-            & "$folder\rsim.exe" --version
-            if ($LASTEXITCODE -ne 0) { throw "The installed app does not start" }
+            Invoke-Program "$folder\rsim.exe" "--version"
           }
-          Invoke-Silently "$folder\unins000.exe"
+          Invoke-Program "$folder\unins000.exe" $silently
           if ((Test-Path $folder) -or (Test-Path $shortcut)) { throw "Something was left installed" }
       - uses: actions/upload-artifact@v7
         if: runner.os == 'Windows'
