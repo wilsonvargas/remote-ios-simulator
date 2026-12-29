@@ -1,0 +1,58 @@
+name: Report a problem
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Issues are public. Do not include passwords, keys, or anything private that a screenshot may show.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: What you did, what you expected and what you saw. Include the text of any error.
+    validations:
+      required: true
+  - type: dropdown
+    id: program
+    attributes:
+      label: Where does it happen?
+      options:
+        - App for Windows
+        - App for Linux
+        - Visual Studio Code extension on Windows
+        - Visual Studio Code extension on Linux
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of RemoteSimulator
+      placeholder: 1.0.0
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Version of Windows or Linux
+      placeholder: Windows 11, or Ubuntu 24.04 with Wayland
+    validations:
+      required: true
+  - type: input
+    id: xcode
+    attributes:
+      label: Versions of macOS and Xcode
+    validations:
+      required: true
+  - type: input
+    id: simulator
+    attributes:
+      label: Simulator and version of iOS
+  - type: textarea
+    id: doctor
+    attributes:
+      label: What the agent's doctor says
+      description: |
+        If you can, run this in a terminal of the Mac, with your version. Remove your user name if it appears.
+
+        `~/Library/Application\ Support/RemoteSimulator/rsim-agent-1.0.0 doctor`
+      render: text
