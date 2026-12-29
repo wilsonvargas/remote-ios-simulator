@@ -129,6 +129,12 @@ fn serve_input(udid: &str, output: &Output) {
                     output.warn(&error);
                 }
             }
+            // The next key may paste it, so it has to be there before going on.
+            Ok(Some(ClientMessage::Clipboard(text))) => {
+                if let Err(error) = simctl::copy(udid, &text) {
+                    output.warn(&error);
+                }
+            }
             Ok(Some(ClientMessage::Home)) => {
                 if let Err(error) = input.press_home() {
                     output.warn(&error);

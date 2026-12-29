@@ -66,6 +66,13 @@ enum Command {
         #[command(flatten)]
         target: Target,
     },
+    /// Put a text in the simulator's clipboard
+    Copy {
+        text: String,
+        /// Defaults to the only booted simulator
+        #[arg(long)]
+        udid: Option<String>,
+    },
     /// Tap a point, given as fractions of the screen (0.5 0.5 is the center)
     Tap {
         #[arg(value_parser = coordinate)]
@@ -124,6 +131,7 @@ fn main() -> Result<()> {
             session.transport.send_key(usage, false)?;
             session.transport.flush()
         }
+        Command::Copy { text, udid } => simctl::copy(&simctl::find(udid.as_deref())?.udid, &text),
         Command::Tap { x, y, target } => {
             gesture(target, &touch::tap(point(x, y)?), Duration::from_millis(60))
         }

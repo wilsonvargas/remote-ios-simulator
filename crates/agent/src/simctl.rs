@@ -1,6 +1,11 @@
 //! Wrapper around `xcrun simctl`, Apple's supported way to manage simulators.
 
-use std::{collections::BTreeMap, path::Path, process::Command};
+use std::{
+    collections::BTreeMap,
+    io::Write,
+    path::Path,
+    process::{Command, Stdio},
+};
 
 use anyhow::{Context, Result, bail};
 use rsim_protocol::Device;
@@ -49,6 +54,31 @@ pub fn screenshot(udid: &str, path: &Path) -> Result<()> {
         &["simctl", "io", udid, "screenshot", "--type=png", path],
     )
     .map(drop)
+}
+
+/// Puts a text in the device's clipboard.
+pub fn copy(udid: &str, text: &str) -> Result<()> {
+    let mut child = Command::new("xcrun")
+        .args(["simctl", "pbcopy", udid])
+        // Without a UTF-8 locale, which SSH may not set, the text could be read as another encoding.
+        .env("LC_ALL", "en_US.UTF-8")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("could not run `xcrun`; the agent needs macOS with Xcode")?;
+    // Taking it closes the input at the end, which is what `pbcopy` waits for.
+    let written = child
+        .stdin
+        .take()
+        .context("`simctl pbcopy` has no input")?
+        .write_all(text.as_bytes());
+    let output = child.wait_with_output()?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!("could not copy the text: {}", stderr.trim());
+    }
+    written.context("could not copy the text")
 }
 
 /// The device named by `udid`, or the only booted one when it is omitted.

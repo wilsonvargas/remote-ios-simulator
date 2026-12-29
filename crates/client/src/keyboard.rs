@@ -37,7 +37,7 @@ impl Keyboard {
                     }
                 }
                 // These arrive instead of the key that was pressed. Pasting only does if this
-                // computer has something to paste, although the simulator pastes its own content.
+                // computer has something to paste, although the simulator may have its own content.
                 Event::Cut => self.tap(Key::X, &mut keys),
                 Event::Copy => self.tap(Key::C, &mut keys),
                 Event::Paste(_) | Event::PasteImage(_) => self.tap(Key::V, &mut keys),

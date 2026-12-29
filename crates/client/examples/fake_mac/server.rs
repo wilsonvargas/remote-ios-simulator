@@ -52,6 +52,7 @@ struct Mac {
     home_presses: usize,
     /// The keys that went down or up.
     keys: Vec<(u8, bool)>,
+    clipboard: String,
     clients: Vec<Handle>,
 }
 
@@ -145,6 +146,10 @@ impl FakeMac {
 
     pub fn keys(&self) -> Vec<(u8, bool)> {
         self.mac.lock().unwrap().keys.clone()
+    }
+
+    pub fn clipboard(&self) -> String {
+        self.mac.lock().unwrap().clipboard.clone()
     }
 
     pub fn home_presses(&self) -> usize {
@@ -443,6 +448,7 @@ fn read_input(
             ClientMessage::Key { usage, pressed } => {
                 mac.lock().unwrap().keys.push((usage, pressed));
             }
+            ClientMessage::Clipboard(text) => mac.lock().unwrap().clipboard = text,
             ClientMessage::Home => {
                 screen.lock().unwrap().home_presses += 1;
                 mac.lock().unwrap().home_presses += 1;

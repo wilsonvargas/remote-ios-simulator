@@ -867,6 +867,8 @@ mod tests {
         assert!(test.mac.is_booted(&udid));
 
         test.remote.send(&udid, ClientMessage::Home);
+        test.remote
+            .send(&udid, ClientMessage::Clipboard("ñ".into()));
         for pressed in [true, false] {
             test.remote
                 .send(&udid, ClientMessage::Key { usage: 4, pressed });
@@ -874,6 +876,7 @@ mod tests {
         test.remote.send(&udid, ClientMessage::Screenshot);
         assert!(matches!(test.until_notice(&udid), Notice::Saved(path) if path.exists()));
         assert_eq!(test.mac.home_presses(), 1);
+        assert_eq!(test.mac.clipboard(), "ñ");
         assert_eq!(test.mac.keys(), [(4, true), (4, false)]);
 
         test.remote.shut_down(udid.clone());

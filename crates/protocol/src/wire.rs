@@ -12,7 +12,7 @@ use crate::{Device, Point, TouchPhase};
 
 /// Changes whenever the messages stop being compatible. Its first byte appears only once, which
 /// [`skip_to_magic`] relies on.
-pub const MAGIC: &[u8] = b"RSIM-3\n";
+pub const MAGIC: &[u8] = b"RSIM-4\n";
 
 /// How much a login shell may print before the agent starts.
 const MAX_PREAMBLE: u64 = 64 * 1024;
@@ -29,7 +29,7 @@ pub enum AgentMessage {
     Error(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ClientMessage {
     Touch {
@@ -42,6 +42,8 @@ pub enum ClientMessage {
         usage: u8,
         pressed: bool,
     },
+    /// The text that the simulator pastes from now on.
+    Clipboard(String),
     /// Press and release the home button.
     Home,
     Screenshot,
@@ -183,10 +185,12 @@ mod tests {
             phase: TouchPhase::Moved,
             at: Point::new(0.1, 1.0).unwrap(),
         };
-        let mut bytes = Vec::new();
-        touch.write_to(&mut bytes).unwrap();
-        let read = ClientMessage::read_from(&mut bytes.as_slice()).unwrap();
-        assert_eq!(read, Some(touch));
+        for message in [touch, ClientMessage::Clipboard("ñ \"🙂\"\n".into())] {
+            let mut bytes = Vec::new();
+            message.write_to(&mut bytes).unwrap();
+            let read = ClientMessage::read_from(&mut bytes.as_slice()).unwrap();
+            assert_eq!(read, Some(message));
+        }
     }
 
     #[test]
@@ -205,7 +209,7 @@ mod tests {
 
     #[test]
     fn magic_is_found_after_shell_output() {
-        let mut stream = b"Welcome! RSIM RSRSIM-3\nrest".as_slice();
+        let mut stream = b"Welcome! RSIM RSRSIM-4\nrest".as_slice();
         skip_to_magic(&mut stream).unwrap();
         assert_eq!(stream, b"rest");
         assert!(skip_to_magic(&mut b"command not found".as_slice()).is_err());

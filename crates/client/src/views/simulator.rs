@@ -9,6 +9,7 @@ use rsim_protocol::{Device, wire::ClientMessage};
 
 use super::Action;
 use crate::{
+    clipboard::Clipboard,
     finger::Finger,
     keyboard::{self, Keyboard},
     remote::{Link, Phase, Remote, Simulator},
@@ -32,6 +33,7 @@ pub struct View {
     pub size: Vec2,
     finger: Finger,
     keyboard: Keyboard,
+    clipboard: Clipboard,
     screen: Option<TextureHandle>,
     toast: Option<Toast>,
 }
@@ -134,6 +136,7 @@ impl View {
             size: window_size(if tablet { 0.75 } else { 0.46 }, monitor),
             finger: Finger::default(),
             keyboard: Keyboard::default(),
+            clipboard: Clipboard::default(),
             screen: None,
             toast: None,
         }
@@ -162,7 +165,8 @@ impl View {
         }
     }
 
-    /// Draws the device and sends it the touches on its screen and the keys.
+    /// Draws the device and sends it the touches on its screen, the keys and the
+    /// copied text.
     fn device(&mut self, ui: &mut Ui, remote: &Remote, udid: &str, usable: bool) {
         let Some(screen) = &self.screen else { return };
         let size = screen.resolution_vec2();
@@ -190,8 +194,20 @@ impl View {
         }
         let keys = if usable {
             let events = keyboard::take_events(ui, Id::unique("keyboard"), place);
+            // It arrives as if it were pasted, also for those who paste with the menus of iOS.
+            if self.clipboard.should_read(ui.input(|input| input.focused)) {
+                context.send_viewport_cmd(ViewportCommand::RequestPaste);
+                context.request_repaint();
+            }
+            // Before the keys, because one of them may be the one that pastes it.
+            match self.clipboard.text(&events) {
+                Ok(Some(text)) => remote.send(udid, text),
+                Ok(None) => {}
+                Err(problem) => self.tell(Notice::Problem(problem)),
+            }
             self.keyboard.keys(&events)
         } else {
+            self.clipboard.reset();
             self.keyboard.release()
         };
         for key in keys {

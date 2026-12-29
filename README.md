@@ -41,7 +41,11 @@ que tengas abiertos.
 | Atajos de iOS, como ⌘C o ⌘V | | Ctrl en lugar de ⌘ |
 
 Las teclas se envían por su posición. El carácter que escriben depende de la distribución de teclado
-del simulador, que puede no ser la de tu equipo. Copiar y pegar usa el portapapeles del simulador.
+del simulador, que puede no ser la de tu equipo.
+
+El texto que copias en tu equipo se puede pegar en el simulador, con Ctrl+V o con el menú de iOS. Para
+eso, la app lo envía al simulador cuando su ventana pasa a estar en uso. Lo que copias en el simulador
+no llega a tu equipo, y las imágenes tampoco se envían.
 
 Las capturas se guardan en `Imágenes/RemoteSimulator`. `rsim --help` muestra las opciones.
 
@@ -51,13 +55,14 @@ Con el agente que instaló la app, o con el del paquete `rsim-agent-macos`:
 
 ```sh
 cd ~/Library/Application\ Support/RemoteSimulator
-./rsim-agent-0.3.0 list            # simuladores; * indica los encendidos
-./rsim-agent-0.3.0 doctor          # versiones y transporte de toques que se usará
-./rsim-agent-0.3.0 swipe 0.8 0.5 0.2 0.5
-./rsim-agent-0.3.0 tap 0.5 0.5
-./rsim-agent-0.3.0 home
-./rsim-agent-0.3.0 key 4           # la tecla A; es su número en las tablas de USB HID
-./rsim-agent-0.3.0 screenshot ~/pantalla.png
+./rsim-agent-0.4.0 list            # simuladores; * indica los encendidos
+./rsim-agent-0.4.0 doctor          # versiones y transporte de toques que se usará
+./rsim-agent-0.4.0 swipe 0.8 0.5 0.2 0.5
+./rsim-agent-0.4.0 tap 0.5 0.5
+./rsim-agent-0.4.0 home
+./rsim-agent-0.4.0 key 4           # la tecla A; es su número en las tablas de USB HID
+./rsim-agent-0.4.0 copy 'año'      # texto para pegar en el simulador
+./rsim-agent-0.4.0 screenshot ~/pantalla.png
 ```
 
 Las coordenadas son fracciones de la pantalla: `0 0` es la esquina superior izquierda y `1 1` la
