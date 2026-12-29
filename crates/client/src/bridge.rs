@@ -404,6 +404,14 @@ mod tests {
                 break;
             }
         }
+        // Closing does not wait for what is on its way.
+        for _ in 0..1000 {
+            if !mac.keys().is_empty() && mac.home_presses() > 0 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!((mac.keys(), mac.home_presses()), (vec![(4, true)], 1));
         say(json!({"close": udid}));
         let state = until_state(&mut output, |state| state["open"] == json!([]));
         assert_eq!(state["devices"][0]["booted"], true);
@@ -411,7 +419,6 @@ mod tests {
         drop(commands);
         while output.read(&mut [0; 4096]).unwrap() > 0 {}
         bridge.join().unwrap().unwrap();
-        assert_eq!(mac.keys(), [(4, true)]);
         fs::remove_dir_all(folder).unwrap();
     }
 }
