@@ -527,7 +527,7 @@ mod tests {
             npx() { echo prebuild >> log; mkdir -p ios/App.xcworkspace; echo 1 > ios/Podfile; }
             pod() { echo pod >> ../log; mkdir -p Pods; }
             xcodebuild() { echo \"$5 $9\" >> ../log; }\n";
-        let mut run = |expected: &[&str]| {
+        let run = |expected: &[&str]| {
             let log = folder.0.join("log");
             let _ = fs::remove_file(&log);
             let status = Command::new("sh")
