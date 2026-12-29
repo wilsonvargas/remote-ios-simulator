@@ -29,3 +29,6 @@ russh = { version = "0.66", default-features = false, features = [
     "ring",
 ] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+
+[build-dependencies]
+winresource = "0.1.34"

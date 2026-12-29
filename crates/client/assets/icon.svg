@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="back" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4aa3ff"/>
+      <stop offset="1" stop-color="#1262e0"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#back)"/>
+  <!-- The phone -->
+  <rect x="68" y="34" width="104" height="188" rx="24" fill="#fff"/>
+  <rect x="82" y="48" width="76" height="160" rx="12" fill="#0f2f66"/>
+  <rect x="106" y="58" width="28" height="9" rx="4.5" fill="#fff"/>
+  <!-- The pointer of the computer that controls it -->
+  <path d="M122 112 V212 L146 190 L162 226 L184 216 L168 181 L200 178 Z" fill="#fff" stroke="#1262e0" stroke-width="12" stroke-linejoin="round" paint-order="stroke"/>
+</svg>

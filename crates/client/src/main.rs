@@ -16,7 +16,7 @@ mod theme;
 mod toast;
 mod views;
 
-use std::{path::PathBuf, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, anyhow};
 use clap::Parser;
@@ -74,10 +74,14 @@ fn main() -> Result<()> {
     let runtime = tokio::runtime::Runtime::new()?;
     let handle = runtime.handle().clone();
 
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))?;
+    let icon = Arc::new(icon);
+
     let result = eframe::run_native(
         "RemoteSimulator",
         eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
+                .with_icon(icon.clone())
                 .with_inner_size(app::WINDOW)
                 .with_min_inner_size([320.0, 360.0]),
             // All the windows share a thread, and waiting for the monitor in one of them would
@@ -91,7 +95,7 @@ fn main() -> Result<()> {
         Box::new(move |creation| {
             let context = &creation.egui_ctx;
             let remote = Remote::new(handle, options, context.clone());
-            let app = app::App::new(context, remote, settings, cli.host);
+            let app = app::App::new(context, remote, settings, cli.host, icon);
             Ok(Box::new(app))
         }),
     );

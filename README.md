@@ -1,5 +1,7 @@
 # RemoteSimulator
 
+<img src="crates/client/assets/icon.png" alt="" width="96">
+
 Usa el simulador de iOS de una Mac desde una ventana en Windows o Linux.
 
 El simulador y la compilación corren en la Mac, que debe tener Xcode. El cliente muestra la

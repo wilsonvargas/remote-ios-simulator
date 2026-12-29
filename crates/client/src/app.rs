@@ -6,7 +6,9 @@ use std::{
     time::Duration,
 };
 
-use eframe::egui::{self, Context, Id, Modal, Ui, Vec2, ViewportBuilder, ViewportCommand, vec2};
+use eframe::egui::{
+    self, Context, IconData, Id, Modal, Ui, Vec2, ViewportBuilder, ViewportCommand, vec2,
+};
 
 use crate::{
     remote::{Link, Remote, window_of},
@@ -22,6 +24,7 @@ pub const WINDOW: Vec2 = vec2(460.0, 720.0);
 pub struct App(Arc<Mutex<State>>);
 
 struct State {
+    icon: Arc<IconData>,
     remote: Remote,
     settings: Settings,
     form: connect::Form,
@@ -41,9 +44,11 @@ impl App {
         remote: Remote,
         settings: Settings,
         host: Option<String>,
+        icon: Arc<IconData>,
     ) -> Self {
         theme::apply(context);
         Self(Arc::new(Mutex::new(State {
+            icon,
             remote,
             form: connect::Form::new(host, &settings),
             settings,
@@ -119,6 +124,7 @@ impl State {
             let name = &remote.simulator(udid)?.device.name;
             let window = ViewportBuilder::default()
                 .with_title(name)
+                .with_icon(self.icon.clone())
                 .with_inner_size(view.size)
                 .with_min_inner_size([240.0, 320.0]);
             Some((udid.clone(), window))
